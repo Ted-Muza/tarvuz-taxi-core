@@ -1,0 +1,191 @@
+/**
+ * Проверка заказов на настоящей базе PostgreSQL (переменная DATABASE_URL).
+ * Перед каждым тестом заказы и водители создаются заново.
+ */
+import { Actor, Fix, State } from '../src/core';
+import { DbService } from '../src/db/db.service';
+import { seed } from '../src/db/seed';
+import { ClientsService } from '../src/taxi/clients.service';
+import { DriversService } from '../src/taxi/drivers.service';
+import { OrdersService } from '../src/taxi/orders.service';
+
+const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+
+describeDb('заказы на базе данных', () => {
+  const db = new DbService();
+  const orders = new OrdersService(db);
+  const drivers = new DriversService(db);
+  const clients = new ClientsService(db);
+  const A = { text: 'Больница', lat: 40.8, lon: 69.2 };
+  const B = { text: 'Ачамайли катеж', lat: 40.82, lon: 69.2 };
+  const DAY = '2026-12-21T12:00:00+05:00';
+  const NIGHT = '2026-12-21T23:10:00+05:00';
+  let serviceId: number;
+  let groupId: number;
+  let near: number; // водитель в 300 м от адреса
+  let far: number; // водитель в 900 м
+
+  const track = (km: number): Fix[] =>
+    Array.from({ length: Math.round(km * 20) + 1 }, (_, i) => ({ t: 1_800_000_000 + i * 5, lat: A.lat + (i * 50) / 111195, lon: A.lon, accuracyM: 6 }));
+  const addDriver = async (phone: string, metres: number, online = true) => {
+    const id = (await db.query(`INSERT INTO drivers (service_id, group_id, full_name, phone, callsign, car) VALUES ($1,$2,$3,$4,$5,'Lacetti') RETURNING id`, [serviceId, groupId, `Водитель ${phone}`, phone, phone.slice(-3)])).rows[0].id as number;
+    if (online) {
+      await drivers.setOnline(id, true);
+      await drivers.position(id, A.lat + metres / 111195, A.lon);
+    }
+    return id;
+  };
+  const order = (extra: object = {}) => orders.create({ serviceId, groupId, clientPhone: '50 153 65 07', clientName: 'Шахзод', pickup: A, destination: B, ...extra });
+  const at = (id: number, when: string) => db.query('UPDATE orders SET created_at=$2 WHERE id=$1', [id, when]);
+  const driver = async (id: number) => (await db.query('SELECT balance, busy_order_id FROM drivers WHERE id=$1', [id])).rows[0];
+  const drive = async (id: number, d: number, km: number, finish: object = {}) => {
+    await orders.accept(id, d);
+    await orders.arrived(id, d);
+    await orders.start(id, d);
+    return orders.finish(id, d, { fixes: track(km), ...finish });
+  };
+
+  beforeAll(async () => {
+    await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+    await db.migrate();
+    ({ serviceId, groupId } = await seed(db));
+  });
+  beforeEach(async () => {
+    await db.query('UPDATE drivers SET busy_order_id = NULL; TRUNCATE order_events, tracks, driver_ledger, orders, drivers, clients RESTART IDENTITY CASCADE;');
+    near = await addDriver('+998900000301', 300);
+    far = await addDriver('+998900000302', 900);
+  });
+  afterAll(() => db.onModuleDestroy());
+
+  it('заказ уходит ближайшему, после отказа следующему, и доезжает до чека', async () => {
+    const o = await order({ attributes: ['Клиент с багажом'] });
+    expect(o.state).toBe(State.OFFERED);
+    expect(o.driver?.id).toBe(near);
+    expect(o.client).toEqual({ phone: '+998501536507', name: 'Шахзод' });
+    expect(o.estimate).toBeGreaterThan(5000);
+    await at(o.id, DAY);
+
+    const refused = await orders.refuse(o.id, near);
+    expect(refused.state).toBe(State.OFFERED);
+    expect(refused.driver?.id).toBe(far);
+    expect((await driver(near)).busy_order_id).toBeNull();
+
+    const done = await drive(o.id, far, 3);
+    expect(done.state).toBe(State.DONE);
+    expect(done.total).toBe(14500 + 2000); // 3 км по тарифу + багаж
+    expect(done.needsReview).toBe(false);
+    expect(done.events.map((e: { to_state: string }) => e.to_state)).toEqual(['searching', 'offered', 'searching', 'offered', 'assigned', 'arrived', 'in_trip', 'done']);
+    const d = await driver(far);
+    expect(Number(d.balance)).toBe(-1650); // комиссия 10%
+    expect(d.busy_order_id).toBeNull();
+    expect(await drivers.ledger(far)).toEqual([expect.objectContaining({ amount: -1650, kind: 'commission', orderId: o.id })]);
+  });
+
+  it('ночью к заказу прибавляется 1 000 сум', async () => {
+    const o = await order();
+    await at(o.id, NIGHT);
+    expect((await drive(o.id, near, 3)).total).toBe(15500);
+  });
+
+  it('оплата картой зачисляется водителю за вычетом комиссии', async () => {
+    const o = await order();
+    await at(o.id, DAY);
+    const done = await drive(o.id, near, 3, { payMethod: 'card' });
+    expect(done.payMethod).toBe('card');
+    expect(Number((await driver(near)).balance)).toBe(14500 - 1450);
+  });
+
+  it('нет свободных водителей: заказ ждёт в эфире и уходит первому, кто вышел на линию', async () => {
+    await drivers.setOnline(near, false);
+    await drivers.setOnline(far, false);
+    const o = await order();
+    expect(o.state).toBe(State.SEARCHING);
+    expect(await orders.air(groupId)).toHaveLength(1);
+    await drivers.setOnline(far, true);
+    expect(await orders.redispatch(serviceId)).toBe(1);
+    expect((await orders.get(o.id)).driver?.id).toBe(far);
+  });
+
+  it('заказ из эфира берёт только один водитель, даже если нажали одновременно', async () => {
+    await drivers.setOnline(near, false);
+    await drivers.setOnline(far, false);
+    const o = await order();
+    await db.query('UPDATE drivers SET online = true');
+    const results = await Promise.allSettled([orders.accept(o.id, near), orders.accept(o.id, far)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const got = await orders.get(o.id);
+    expect(got.state).toBe(State.ASSIGNED);
+    const busy = (await db.query('SELECT id FROM drivers WHERE busy_order_id=$1', [o.id])).rows.map((r) => r.id);
+    expect(busy).toEqual([got.driver?.id]);
+  });
+
+  it('отмена: клиент может до посадки, в пути только оператор; водитель освобождается', async () => {
+    const o = await order();
+    await orders.accept(o.id, near);
+    const cancelled = await orders.cancel(o.id, Actor.CLIENT, 'передумал');
+    expect(cancelled.state).toBe(State.CANCELLED);
+    expect(cancelled.cancelReason).toBe('передумал');
+    expect((await driver(near)).busy_order_id).toBeNull();
+
+    const o2 = await order();
+    await orders.accept(o2.id, near);
+    await orders.arrived(o2.id, near);
+    await orders.start(o2.id, near);
+    await expect(orders.cancel(o2.id, Actor.CLIENT, 'передумал')).rejects.toThrow(/не может отменить/);
+    await expect(orders.cancel(o2.id, Actor.OPERATOR, '')).rejects.toThrow(/причина/);
+    expect((await orders.cancel(o2.id, Actor.OPERATOR, 'ДТП')).state).toBe(State.CANCELLED);
+  });
+
+  it('оператор назначает водителя вручную вместо предложенного', async () => {
+    const o = await order();
+    const assigned = await orders.assign(o.id, far, 1);
+    expect(assigned.state).toBe(State.ASSIGNED);
+    expect(assigned.driver?.id).toBe(far);
+    expect((await driver(near)).busy_order_id).toBeNull();
+    await expect(orders.arrived(o.id, near)).rejects.toThrow(/другому водителю/);
+  });
+
+  it('чужой водитель не может вести заказ, занятого водителя нельзя назначить', async () => {
+    const o1 = await order();
+    await orders.accept(o1.id, near);
+    const o2 = await order({ clientPhone: '+998 90 111 22 33' });
+    expect(o2.driver?.id).toBe(far); // ближний занят
+    await expect(orders.assign(o2.id, near)).rejects.toThrow(/занят/);
+    await expect(orders.accept(o2.id, near)).rejects.toThrow(/другому водителю/);
+  });
+
+  it('карточка звонящего: счётчики, частый маршрут, история, последние адреса', async () => {
+    expect(await clients.card('501536507')).toEqual({ known: false, phone: '+998501536507' });
+    for (let i = 0; i < 2; i++) {
+      const o = await order({ contactPhone: '90 000 00 00', passenger: 'Мама' });
+      await at(o.id, DAY);
+      await drive(o.id, near, 3);
+    }
+    const c = await order({ pickup: { text: 'Базар', lat: 40.8, lon: 69.2 }, destination: undefined });
+    await orders.cancel(c.id, Actor.OPERATOR, 'нет машин');
+    const card: any = await clients.card('+998 50 153-65-07');
+    expect(card).toMatchObject({ known: true, name: 'Шахзод', category: 'normal', orders: { done: 2, cancelled: 1, noShow: 0, fromPhone: 3, fromApp: 0 }, activeOrder: null });
+    expect(card.frequentRoute).toEqual({ pickup: 'Больница', destination: 'Ачамайли катеж', times: 2 });
+    expect(card.lastAddresses[0]).toBe('Базар');
+    expect(card.history).toHaveLength(3);
+    expect(card.history[0]).toMatchObject({ state: 'cancelled', cancelReason: 'нет машин' });
+  });
+
+  it('чёрный список и неизвестный атрибут отклоняются', async () => {
+    await order();
+    await db.query(`UPDATE clients SET category='black'`);
+    await expect(order()).rejects.toThrow(/чёрном списке/);
+    await expect(order({ clientPhone: '+998901112233', attributes: ['Нет такого'] })).rejects.toThrow(/неизвестные атрибуты/);
+    await expect(order({ clientPhone: '12' })).rejects.toThrow(/номер телефона/);
+  });
+
+  it('подмена GPS помечает заказ на проверку', async () => {
+    const o = await order();
+    await orders.accept(o.id, near);
+    await orders.arrived(o.id, near);
+    await orders.start(o.id, near);
+    const fixes = track(2);
+    fixes[5] = { ...fixes[5], mock: true };
+    expect((await orders.finish(o.id, near, { fixes })).needsReview).toBe(true);
+  });
+});

@@ -5,6 +5,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tarvuz
+          POSTGRES_PASSWORD: tarvuz
+          POSTGRES_DB: tarvuz_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tarvuz" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # база только на время проверки, создаётся и удаляется вместе с этим запуском
+      DATABASE_URL: postgresql://tarvuz:tarvuz@localhost:5432/tarvuz_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

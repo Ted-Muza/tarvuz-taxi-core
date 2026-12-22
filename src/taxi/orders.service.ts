@@ -1,0 +1,342 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  activeTimeSurcharges, Actor, calculate, Candidate, driverDelta, Fix, haversineM, measure, Order, rank, Receipt,
+  State, Surcharge, Tariff, tariffFromJson, TransitionError,
+} from '../core';
+import { Db, DbService } from '../db/db.service';
+
+export interface CreateOrderDto {
+  serviceId: number;
+  groupId: number;
+  clientPhone: string;
+  clientName?: string;
+  /** «звонить на», если заказ для другого человека */
+  contactPhone?: string;
+  passenger?: string;
+  source?: 'phone' | 'app' | 'partner' | 'ivr' | 'street';
+  pickup: { text: string; lat?: number; lon?: number };
+  destination?: { text: string; lat?: number; lon?: number };
+  comment?: string;
+  /** названия доплат из справочника атрибутов службы */
+  attributes?: string[];
+}
+
+export interface FinishDto {
+  fixes: Fix[];
+  waitMin?: number;
+  stopMin?: number;
+  payMethod?: 'cash' | 'card';
+}
+
+/** Пока нет маршрутизатора, расстояние по дорогам оценивается как прямая × этот коэффициент. */
+const ROAD_FACTOR = 1.3;
+const ACTIVE = `state NOT IN ('done','cancelled','no_show')`;
+
+export const normPhone = (raw: string): string => {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits.length < 9) throw new BadRequestException('неверный номер телефона');
+  return '+' + (digits.length === 9 ? '998' + digits : digits);
+};
+
+@Injectable()
+export class OrdersService {
+  constructor(private readonly db: DbService) {}
+
+  // ---------- создание ----------
+  async create(dto: CreateOrderDto, operatorId?: number) {
+    if (!dto?.pickup?.text) throw new BadRequestException('не указан адрес подачи');
+    const phone = normPhone(dto.clientPhone);
+    const id = await this.db.tx(async (db) => {
+      const group = (await db.query('SELECT id, service_id, tariff_id FROM crew_groups WHERE id=$1 AND service_id=$2', [dto.groupId, dto.serviceId])).rows[0];
+      if (!group) throw new BadRequestException('группа экипажей не найдена');
+      const client = (
+        await db.query(
+          `INSERT INTO clients (phone, name) VALUES ($1, $2)
+           ON CONFLICT (phone) DO UPDATE SET name = COALESCE(NULLIF(EXCLUDED.name, ''), clients.name) RETURNING id, category`,
+          [phone, dto.clientName ?? null],
+        )
+      ).rows[0];
+      if (client.category === 'black') throw new ConflictException('клиент в чёрном списке');
+
+      const surcharges = await this.attributeSurcharges(db, dto.serviceId, dto.attributes ?? []);
+      const tariff = await this.tariff(db, group.tariff_id);
+      const now = new Date();
+      let estimate: number | null = null;
+      const { pickup: a, destination: b } = dto;
+      if (a.lat != null && a.lon != null && b?.lat != null && b?.lon != null) {
+        const km = (haversineM(a.lat, a.lon, b.lat, b.lon) / 1000) * ROAD_FACTOR;
+        estimate = calculate(tariff, { cityKm: km }, [...activeTimeSurcharges(tariff, now), ...surcharges]).total;
+      }
+      const row = (
+        await db.query(
+          `INSERT INTO orders (service_id, group_id, tariff_id, client_id, contact_phone, passenger, source, pickup_text, pickup_lat, pickup_lon,
+                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+          [dto.serviceId, dto.groupId, group.tariff_id, client.id, dto.contactPhone ? normPhone(dto.contactPhone) : null, dto.passenger ?? null,
+            dto.source ?? 'phone', a.text, a.lat ?? null, a.lon ?? null, b?.text ?? null, b?.lat ?? null, b?.lon ?? null, dto.comment ?? null,
+            JSON.stringify(surcharges), estimate, now],
+        )
+      ).rows[0];
+      await this.move(db, row.id, State.SEARCHING, operatorId ? Actor.OPERATOR : Actor.SYSTEM, { actorId: operatorId });
+      await this.dispatch(db, row.id);
+      return Number(row.id);
+    });
+    return this.get(id);
+  }
+
+  // ---------- действия водителя ----------
+  /** Водитель принимает предложенный ему заказ или берёт свободный из эфира. */
+  accept(orderId: number, driverId: number) {
+    return this.act(orderId, async (db, o) => {
+      if (o.state === State.OFFERED && o.driver_id !== driverId) throw new ConflictException('заказ предложен другому водителю');
+      if (o.state === State.SEARCHING) await this.reserveDriver(db, driverId, orderId, o.group_id);
+      await this.move(db, orderId, State.ASSIGNED, Actor.DRIVER, { actorId: driverId, driverId });
+      await db.query('UPDATE orders SET assigned_at = now() WHERE id=$1', [orderId]);
+    });
+  }
+
+  /** Отказ: заказ уходит следующему водителю, отказавшемуся больше не предлагается. */
+  refuse(orderId: number, driverId: number, reason = 'отказ водителя') {
+    return this.act(orderId, async (db, o) => {
+      this.own(o, driverId);
+      await this.move(db, orderId, State.SEARCHING, Actor.DRIVER, { actorId: driverId, reason });
+      await this.freeDriver(db, driverId);
+      await this.dispatch(db, orderId);
+    });
+  }
+
+  arrived(orderId: number, driverId: number) {
+    return this.act(orderId, async (db, o) => {
+      this.own(o, driverId);
+      await this.move(db, orderId, State.ARRIVED, Actor.DRIVER, { actorId: driverId });
+      await db.query('UPDATE orders SET arrived_at = now() WHERE id=$1', [orderId]);
+    });
+  }
+
+  start(orderId: number, driverId: number) {
+    return this.act(orderId, async (db, o) => {
+      this.own(o, driverId);
+      await this.move(db, orderId, State.IN_TRIP, Actor.DRIVER, { actorId: driverId });
+      await db.query('UPDATE orders SET started_at = now() WHERE id=$1', [orderId]);
+    });
+  }
+
+  noShow(orderId: number, driverId: number) {
+    return this.act(orderId, async (db, o) => {
+      this.own(o, driverId);
+      await this.move(db, orderId, State.NO_SHOW, Actor.DRIVER, { actorId: driverId, reason: 'клиент не вышел' });
+      await db.query('UPDATE orders SET finished_at = now() WHERE id=$1', [orderId]);
+      await this.freeDriver(db, driverId);
+    });
+  }
+
+  /** Завершение: сервер сам считает километры по треку и сумму по тарифу, списывает комиссию. */
+  finish(orderId: number, driverId: number, dto: FinishDto) {
+    if (!Array.isArray(dto?.fixes)) throw new BadRequestException('нужен трек поездки (fixes)');
+    if (dto.fixes.length > 20000) throw new BadRequestException('слишком длинный трек');
+    return this.act(orderId, async (db, o) => {
+      this.own(o, driverId);
+      const tariff = await this.tariff(db, o.tariff_id);
+      const meter = measure(dto.fixes, { idleSpeedKmh: tariff.idleSpeedKmh ?? 5 });
+      const surcharges: Surcharge[] = [...activeTimeSurcharges(tariff, new Date(o.created_at)), ...(o.surcharges as Surcharge[])];
+      const receipt: Receipt = calculate(
+        tariff,
+        { cityKm: meter.cityKm, countryKm: meter.countryKm, idleMin: meter.idleS / 60, waitMin: dto.waitMin ?? 0, stopMin: dto.stopMin ?? 0 },
+        surcharges,
+      );
+      const card = dto.payMethod === 'card';
+      await this.move(db, orderId, State.DONE, Actor.DRIVER, { actorId: driverId });
+      await db.query(
+        `UPDATE orders SET meter=$2, receipt=$3, total=$4, pay_method=$5, needs_review=$6, finished_at=now() WHERE id=$1`,
+        [orderId, JSON.stringify(meter), JSON.stringify(receipt), receipt.total, card ? 'card' : 'cash', meter.needsReview],
+      );
+      await db.query('INSERT INTO tracks (order_id, points) VALUES ($1, $2)', [orderId, JSON.stringify(dto.fixes.map((f) => [f.t, f.lat, f.lon, f.accuracyM ?? null]))]);
+
+      const rule = (await db.query('SELECT r.name, r.fixed, r.percent, r.credit FROM settlement_rules r JOIN crew_groups g ON g.settlement_rule_id = r.id WHERE g.id=$1', [o.group_id])).rows[0];
+      const settle = { name: rule.name, fixed: Number(rule.fixed), percent: Number(rule.percent), credit: rule.credit };
+      const fee = driverDelta(settle, receipt.total, false);
+      if (card) await this.ledger(db, driverId, receipt.total, 'card_income', orderId, 'оплата картой');
+      if (fee !== 0) await this.ledger(db, driverId, fee, fee > 0 ? 'bonus' : 'commission', orderId, settle.name);
+      await this.freeDriver(db, driverId);
+    });
+  }
+
+  // ---------- действия оператора и клиента ----------
+  cancel(orderId: number, actor: Actor, reason: string, actorId?: number) {
+    return this.act(orderId, async (db, o) => {
+      await this.move(db, orderId, State.CANCELLED, actor, { actorId, reason });
+      await db.query('UPDATE orders SET cancel_reason=$2, cancelled_by=$3, finished_at=now() WHERE id=$1', [orderId, reason, actor]);
+      if (o.driver_id != null) await this.freeDriver(db, o.driver_id);
+    });
+  }
+
+  /** Ручное назначение оператором. */
+  assign(orderId: number, driverId: number, operatorId?: number) {
+    return this.act(orderId, async (db, o) => {
+      if (o.driver_id === driverId && o.state !== State.OFFERED) throw new ConflictException('этот водитель уже назначен');
+      if (o.driver_id != null && o.driver_id !== driverId) {
+        await this.move(db, orderId, State.SEARCHING, Actor.OPERATOR, { actorId: operatorId, reason: 'снят оператором' });
+        await this.freeDriver(db, o.driver_id);
+      }
+      if (o.driver_id !== driverId) await this.reserveDriver(db, driverId, orderId, o.group_id);
+      await this.move(db, orderId, State.ASSIGNED, Actor.OPERATOR, { actorId: operatorId, driverId });
+      await db.query('UPDATE orders SET assigned_at = now() WHERE id=$1', [orderId]);
+    });
+  }
+
+  /** Повторный поиск для заказов, которым не нашлось водителя (вызывается по таймеру и при выходе водителя на линию). */
+  async redispatch(serviceId: number): Promise<number> {
+    const ids = (await this.db.query(`SELECT id FROM orders WHERE service_id=$1 AND state='searching' ORDER BY created_at`, [serviceId])).rows.map((r) => Number(r.id));
+    let offered = 0;
+    for (const id of ids) {
+      offered += await this.db.tx(async (db) => {
+        const o = await this.lock(db, id);
+        return o.state === State.SEARCHING && (await this.dispatch(db, id)) ? 1 : 0;
+      });
+    }
+    return offered;
+  }
+
+  // ---------- чтение ----------
+  async get(orderId: number) {
+    const o = (
+      await this.db.query(
+        `SELECT o.*, c.phone AS client_phone, c.name AS client_name, d.full_name AS driver_name, d.callsign AS driver_callsign, d.car AS driver_car
+         FROM orders o JOIN clients c ON c.id = o.client_id LEFT JOIN drivers d ON d.id = o.driver_id WHERE o.id=$1`,
+        [orderId],
+      )
+    ).rows[0];
+    if (!o) throw new NotFoundException('заказ не найден');
+    const events = (await this.db.query('SELECT at, actor, actor_id, from_state, to_state, reason FROM order_events WHERE order_id=$1 ORDER BY id', [orderId])).rows;
+    return { ...view(o), events };
+  }
+
+  async active(serviceId: number) {
+    const rows = (
+      await this.db.query(
+        `SELECT o.*, c.phone AS client_phone, c.name AS client_name, d.full_name AS driver_name, d.callsign AS driver_callsign, d.car AS driver_car
+         FROM orders o JOIN clients c ON c.id = o.client_id LEFT JOIN drivers d ON d.id = o.driver_id
+         WHERE o.service_id=$1 AND o.${ACTIVE} ORDER BY o.created_at`,
+        [serviceId],
+      )
+    ).rows;
+    return rows.map(view);
+  }
+
+  /** Свободные заказы группы: «эфир», из которого водитель может взять заказ сам. */
+  async air(groupId: number) {
+    const rows = (await this.db.query(`SELECT id, pickup_text, dest_text, estimate, created_at FROM orders WHERE group_id=$1 AND state='searching' ORDER BY created_at`, [groupId])).rows;
+    return rows.map((r) => ({ id: Number(r.id), pickup: r.pickup_text, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), createdAt: r.created_at }));
+  }
+
+  // ---------- внутреннее ----------
+  private async act(orderId: number, fn: (db: Db, order: any) => Promise<void>) {
+    try {
+      await this.db.tx(async (db) => fn(db, await this.lock(db, orderId)));
+    } catch (e) {
+      if (e instanceof TransitionError) throw new ConflictException(e.message);
+      throw e;
+    }
+    return this.get(orderId);
+  }
+
+  private async lock(db: Db, orderId: number) {
+    const o = (await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [orderId])).rows[0];
+    if (!o) throw new NotFoundException('заказ не найден');
+    return o;
+  }
+
+  private own(o: any, driverId: number) {
+    if (o.driver_id !== driverId) throw new ConflictException('заказ назначен другому водителю');
+  }
+
+  /** Проводит переход через правила ядра и записывает его в заказ и журнал. */
+  private async move(db: Db, orderId: number, to: State, actor: Actor, opts: { actorId?: number; reason?: string; driverId?: number } = {}) {
+    const row = (await db.query('SELECT state, driver_id, refused_by FROM orders WHERE id=$1 FOR UPDATE', [orderId])).rows[0];
+    const order = new Order(orderId);
+    order.state = row.state as State;
+    order.driverId = row.driver_id ?? undefined;
+    for (const id of row.refused_by as number[]) order.refusedBy.add(id);
+    const ev = order.move(to, actor, Date.now() / 1000, { reason: opts.reason, driverId: opts.driverId });
+    await db.query('UPDATE orders SET state=$2, driver_id=$3, refused_by=$4 WHERE id=$1', [orderId, order.state, order.driverId ?? null, [...order.refusedBy]]);
+    await db.query('INSERT INTO order_events (order_id, actor, actor_id, from_state, to_state, reason) VALUES ($1,$2,$3,$4,$5,$6)', [orderId, actor, opts.actorId ?? null, ev.from, ev.to, opts.reason ?? null]);
+  }
+
+  /** Предлагает заказ лучшему свободному водителю группы. Нет подходящих — заказ остаётся в эфире. */
+  private async dispatch(db: Db, orderId: number): Promise<boolean> {
+    const o = (await db.query('SELECT group_id, pickup_lat, pickup_lon, refused_by FROM orders WHERE id=$1', [orderId])).rows[0];
+    if (o.pickup_lat == null || o.pickup_lon == null) return false; // адрес без координат: назначает оператор или берут из эфира
+    const drivers = (
+      await db.query(
+        `SELECT id, lat, lon, group_id, priority, balance, attributes FROM drivers
+         WHERE group_id=$1 AND active AND online AND NOT on_break AND busy_order_id IS NULL AND lat IS NOT NULL
+           AND seen_at > now() - interval '3 minutes' FOR UPDATE SKIP LOCKED`,
+        [o.group_id],
+      )
+    ).rows;
+    const candidates: Candidate[] = drivers.map((d) => ({ driverId: d.id, lat: d.lat, lon: d.lon, groupId: d.group_id, priority: d.priority, balance: Number(d.balance), attributes: d.attributes }));
+    const best = rank([o.pickup_lat, o.pickup_lon], o.group_id, candidates, { excluded: o.refused_by, config: { minBalance: -1e12 } })[0];
+    if (!best) return false;
+    await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [best.candidate.driverId, orderId]);
+    await this.move(db, orderId, State.OFFERED, Actor.SYSTEM, { driverId: best.candidate.driverId });
+    return true;
+  }
+
+  private async reserveDriver(db: Db, driverId: number, orderId: number, groupId: number) {
+    const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, active FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+    if (!d || !d.active) throw new NotFoundException('водитель не найден');
+    if (d.group_id !== groupId) throw new ConflictException('водитель из другой группы');
+    if (d.busy_order_id != null && Number(d.busy_order_id) !== orderId) throw new ConflictException('водитель занят другим заказом');
+    await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [driverId, orderId]);
+  }
+
+  private async freeDriver(db: Db, driverId: number) {
+    await db.query('UPDATE drivers SET busy_order_id = NULL WHERE id=$1', [driverId]);
+  }
+
+  private async ledger(db: Db, driverId: number, amount: number, kind: string, orderId: number, note: string) {
+    await db.query('INSERT INTO driver_ledger (driver_id, amount, kind, order_id, note) VALUES ($1,$2,$3,$4,$5)', [driverId, amount, kind, orderId, note]);
+    await db.query('UPDATE drivers SET balance = balance + $2 WHERE id=$1', [driverId, amount]);
+  }
+
+  private async tariff(db: Db, tariffId: number): Promise<Tariff> {
+    const row = (await db.query('SELECT params FROM tariffs WHERE id=$1', [tariffId])).rows[0];
+    if (!row) throw new NotFoundException('тариф не найден');
+    return tariffFromJson(row.params);
+  }
+
+  private async attributeSurcharges(db: Db, serviceId: number, names: string[]): Promise<Surcharge[]> {
+    if (!names.length) return [];
+    const rows = (await db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, names])).rows;
+    const missing = names.filter((n) => !rows.some((r) => r.name === n));
+    if (missing.length) throw new BadRequestException(`неизвестные атрибуты: ${missing.join(', ')}`);
+    return rows.map((r) => ({ name: r.name, amount: Number(r.amount), percent: Number(r.percent) }));
+  }
+}
+
+const n = (v: unknown) => (v == null ? null : Number(v));
+
+function view(o: any) {
+  return {
+    id: Number(o.id),
+    state: o.state as State,
+    source: o.source,
+    client: { phone: o.client_phone, name: o.client_name },
+    contactPhone: o.contact_phone,
+    passenger: o.passenger,
+    pickup: { text: o.pickup_text, lat: o.pickup_lat, lon: o.pickup_lon },
+    destination: o.dest_text ? { text: o.dest_text, lat: o.dest_lat, lon: o.dest_lon } : null,
+    comment: o.comment,
+    surcharges: o.surcharges,
+    driver: o.driver_id == null ? null : { id: o.driver_id, name: o.driver_name, callsign: o.driver_callsign, car: o.driver_car },
+    estimate: n(o.estimate),
+    total: n(o.total),
+    receipt: o.receipt,
+    meter: o.meter,
+    payMethod: o.pay_method,
+    needsReview: o.needs_review,
+    cancelReason: o.cancel_reason,
+    createdAt: o.created_at,
+    finishedAt: o.finished_at,
+  };
+}
