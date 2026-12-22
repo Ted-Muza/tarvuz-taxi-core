@@ -141,7 +141,7 @@ export class OrdersService {
       const surcharges: Surcharge[] = [...activeTimeSurcharges(tariff, new Date(o.created_at)), ...(o.surcharges as Surcharge[])];
       const receipt: Receipt = calculate(
         tariff,
-        { cityKm: meter.cityKm, countryKm: meter.countryKm, idleMin: meter.idleS / 60, waitMin: dto.waitMin ?? 0, stopMin: dto.stopMin ?? 0 },
+        { cityKm: meter.cityKm, countryKm: meter.countryKm, segments: meter.segments, idleMin: meter.idleS / 60, waitMin: dto.waitMin ?? 0, stopMin: dto.stopMin ?? 0 },
         surcharges,
       );
       const card = dto.payMethod === 'card';

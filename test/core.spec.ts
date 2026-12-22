@@ -193,3 +193,26 @@ describe('расчёты с водителем', () => {
     expect(driverDelta({ name: 'prizavoy', fixed: 5000, credit: true }, 14000)).toBe(5000);
   });
 });
+
+/**
+ * Сверка с настоящими чеками Такси Мастер за 22.12.2026 (тариф «Бўка»).
+ * Километры в чеке показаны с двумя знаками, поэтому допуск до 40 сум до округления.
+ * Порядок зон в смешанных поездках в чеке не указан: он подобран по сумме.
+ */
+describe('сверка с чеками Такси Мастер', () => {
+  const boka = tariffFromJson(require('../seed/tariff_boka.json'));
+  const noNight = { ...boka, timeSurcharges: [] };
+  const cases: { id: number; segments: { zone: 'city' | 'country'; km: number }[]; stopS?: number; extra?: number; distance: number; total: number; paid: number }[] = [
+    { id: 231148, segments: [{ zone: 'city', km: 3.8 }], stopS: 59, distance: 16883.36, total: 17473.36, paid: 17500 },
+    { id: 231142, segments: [{ zone: 'city', km: 3.24 }], extra: 1000, distance: 15205.97, total: 16205.97, paid: 16300 },
+    { id: 231174, segments: [{ zone: 'city', km: 6.42 }], stopS: 19, distance: 24764.29, total: 24954.29, paid: 25000 },
+    { id: 231116, segments: [{ zone: 'city', km: 1.71 }, { zone: 'country', km: 2.05 }], extra: 1000, distance: 18704.13, total: 19704.13, paid: 19800 },
+    { id: 231141, segments: [{ zone: 'country', km: 0.59 }, { zone: 'city', km: 6.14 }], stopS: 144, extra: 1000, distance: 26657.77, total: 29097.77, paid: 29100 },
+    { id: 231172, segments: [{ zone: 'country', km: 1.46 }, { zone: 'city', km: 3.88 }], stopS: 67, extra: 1000, distance: 22709.33, total: 24379.33, paid: 24400 },
+  ];
+  it.each(cases)('чек №$id', (c) => {
+    const r = calculate(noNight, { segments: c.segments, stopMin: (c.stopS ?? 0) / 60 }, c.extra ? [{ name: 'shaxar 2000', amount: c.extra }] : []);
+    expect(Math.abs(r.boarding + r.distance - c.distance)).toBeLessThan(40);
+    expect(Math.abs(r.total - c.paid)).toBeLessThanOrEqual(100);
+  });
+});

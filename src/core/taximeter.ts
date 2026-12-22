@@ -33,6 +33,8 @@ export const DEFAULT_METER: MeterConfig = {
 export interface MeterResult {
   cityKm: number;
   countryKm: number;
+  /** участки по зонам в порядке проезда: нужны для расчёта смешанных поездок */
+  segments: { zone: 'city' | 'country'; km: number }[];
   totalKm: number;
   movingS: number;
   idleS: number;
@@ -78,7 +80,7 @@ export function measure(
 ): MeterResult {
   const cfg = { ...DEFAULT_METER, ...config };
   const res = {
-    cityKm: 0, countryKm: 0, movingS: 0, idleS: 0,
+    cityKm: 0, countryKm: 0, segments: [] as { zone: 'city' | 'country'; km: number }[], movingS: 0, idleS: 0,
     droppedAccuracy: 0, droppedJump: 0, gaps: 0, gapKm: 0, mockDetected: false,
   };
   let anchor: Fix | null = null; // последняя принятая точка, от которой меряем путь
@@ -110,8 +112,12 @@ export function measure(
       continue;
     }
     const km = dist / 1000;
-    if (inCity ? inCity(f.lat, f.lon) : true) res.cityKm += km;
+    const zone = (inCity ? inCity(f.lat, f.lon) : true) ? 'city' : 'country';
+    if (zone === 'city') res.cityKm += km;
     else res.countryKm += km;
+    const last = res.segments[res.segments.length - 1];
+    if (last && last.zone === zone) last.km += km;
+    else res.segments.push({ zone, km });
     if (dtAnchor > cfg.gapS && dt > cfg.gapS) {
       res.gaps++;
       res.gapKm += km;

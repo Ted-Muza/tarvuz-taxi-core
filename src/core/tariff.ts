@@ -5,7 +5,7 @@
  * ожидание, остановки, простой, доплаты суммой или процентом, округление.
  */
 export interface KmStep {
-  /** порог расстояния от начала поездки в этой зоне, км */
+  /** порог расстояния от начала поездки (общего, по всем зонам), км */
   upToKm: number;
   price: number;
 }
@@ -61,10 +61,21 @@ export interface Surcharge {
   percent?: number;
 }
 
+/** Участок поездки в одной зоне. */
+export interface TripSegment {
+  zone: 'city' | 'country';
+  km: number;
+}
+
 /** Показания таксометра по завершении поездки. */
 export interface TripMeter {
   cityKm?: number;
   countryKm?: number;
+  /**
+   * Участки в порядке проезда. Нужны для смешанных поездок: цена километра зависит от того,
+   * сколько уже проехано с начала поездки. Если не заданы, считается, что город был первым.
+   */
+  segments?: TripSegment[];
   waitMin?: number;
   stopMin?: number;
   idleMin?: number;
@@ -81,23 +92,46 @@ export interface Receipt {
   total: number;
 }
 
-export function distanceCost(zone: ZoneRate, km: number): number {
-  const included = zone.includedKm ?? 0;
-  if (km <= included) return 0;
+const rateAt = (zone: ZoneRate, km: number): { price: number; until: number } => {
+  const steps = [...(zone.steps ?? [])].sort((x, y) => x.upToKm - y.upToKm);
+  for (const step of steps) if (km < step.upToKm - 1e-9) return { price: step.price, until: step.upToKm };
+  return { price: zone.priceAfter, until: Infinity };
+};
+
+/**
+ * Стоимость расстояния по участкам. Пороги ступеней отсчитываются от начала всей поездки,
+ * а цена берётся из таблицы той зоны, где машина едет сейчас. Так считает Такси Мастер:
+ * проверено на чеках смешанных поездок за 22.12.2026.
+ */
+export function segmentsCost(tariff: Tariff, segments: TripSegment[]): number {
+  const list = segments.filter((x) => x.km > 0);
+  if (!list.length) return 0;
+  let pos = 0;
   let cost = 0;
-  let start = included;
-  const steps = [...(zone.steps ?? [])].sort((a, b) => a.upToKm - b.upToKm);
-  for (const step of steps) {
-    if (step.upToKm <= start) continue;
-    const end = Math.min(km, step.upToKm);
-    if (end > start) {
-      cost += (end - start) * step.price;
-      start = end;
+  let free = tariff[list[0].zone].includedKm ?? 0; // бесплатные метры в начале поездки
+  for (const seg of list) {
+    const zone = tariff[seg.zone];
+    const end = pos + seg.km;
+    while (pos < end - 1e-12) {
+      if (free > 0) {
+        const skip = Math.min(free, end - pos);
+        free -= skip;
+        pos += skip;
+        continue;
+      }
+      const { price, until } = rateAt(zone, pos);
+      const next = Math.min(end, until);
+      cost += (next - pos) * price;
+      pos = next;
     }
-    if (start >= km) return cost;
   }
-  if (km > start) cost += (km - start) * zone.priceAfter;
   return cost;
+}
+
+/** Стоимость расстояния для поездки в одной зоне. */
+export function distanceCost(zone: ZoneRate, km: number): number {
+  const t = { city: zone, country: zone } as Tariff;
+  return segmentsCost(t, [{ zone: 'city', km }]);
 }
 
 export function roundMoney(value: number, step = 100, up = true): number {
@@ -109,13 +143,13 @@ export function roundMoney(value: number, step = 100, up = true): number {
 
 /** Поездка, задевшая загород, берёт посадку и минимум загородной зоны. */
 export function calculate(tariff: Tariff, trip: TripMeter, surcharges: Surcharge[] = []): Receipt {
-  const cityKm = trip.cityKm ?? 0;
-  const countryKm = trip.countryKm ?? 0;
-  const outOfTown = countryKm > 0;
+  const segments: TripSegment[] = trip.segments ?? [
+    { zone: 'city', km: trip.cityKm ?? 0 },
+    { zone: 'country', km: trip.countryKm ?? 0 },
+  ];
+  const outOfTown = segments.some((x) => x.zone === 'country' && x.km > 0);
   const base = outOfTown ? tariff.country : tariff.city;
-
-  let distance = distanceCost(tariff.city, cityKm);
-  if (outOfTown) distance += distanceCost(tariff.country, countryKm);
+  const distance = segmentsCost(tariff, segments);
 
   const paidWait = Math.max(0, (trip.waitMin ?? 0) - (tariff.freeWaitMin ?? 0));
   const waiting = paidWait * (tariff.waitPriceMin ?? 0);
