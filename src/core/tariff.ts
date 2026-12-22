@@ -33,6 +33,25 @@ export interface Tariff {
   roundTo?: number;
   roundUp?: boolean;
   currency?: string;
+  /** надбавки по времени суток, например ночная */
+  timeSurcharges?: TimeSurcharge[];
+}
+
+/**
+ * Надбавка по времени суток: фиксированная сумма к заказу, созданному в окне [from, to).
+ * Окно может переходить через полночь (22:00–08:00). Время и даты местные.
+ */
+export interface TimeSurcharge {
+  name: string;
+  /** 'HH:MM', включительно */
+  from: string;
+  /** 'HH:MM', не включая */
+  to: string;
+  amount: number;
+  /** 'YYYY-MM-DD', с этой даты включительно */
+  validFrom?: string;
+  /** 'YYYY-MM-DD', до этой даты, не включая её */
+  validUntil?: string;
 }
 
 /** Доплата (атрибут заказа): фиксированная сумма и/или процент от суммы. */
@@ -130,6 +149,31 @@ export function calculate(tariff: Tariff, trip: TripMeter, surcharges: Surcharge
   };
 }
 
+const minutesOf = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + (m || 0);
+};
+
+/**
+ * Какие надбавки по времени действуют для заказа, созданного в момент `at`.
+ * `utcOffsetMin` — смещение местного времени от UTC в минутах (Ташкент: +300, без перевода часов).
+ */
+export function activeTimeSurcharges(tariff: Tariff, at: Date, utcOffsetMin = 300): Surcharge[] {
+  const local = new Date(at.getTime() + utcOffsetMin * 60_000);
+  const day = local.toISOString().slice(0, 10);
+  const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const out: Surcharge[] = [];
+  for (const r of tariff.timeSurcharges ?? []) {
+    if (r.validFrom && day < r.validFrom) continue;
+    if (r.validUntil && day >= r.validUntil) continue;
+    const from = minutesOf(r.from);
+    const to = minutesOf(r.to);
+    const inside = from <= to ? minute >= from && minute < to : minute >= from || minute < to;
+    if (inside) out.push({ name: r.name, amount: r.amount });
+  }
+  return out;
+}
+
 /** Тариф в том виде, в каком он хранится в базе (seed/tariff_boka.json). */
 export function tariffFromJson(d: any): Tariff {
   const zone = (z: any): ZoneRate => ({
@@ -152,5 +196,13 @@ export function tariffFromJson(d: any): Tariff {
     roundTo: d.round_to,
     roundUp: d.round_up,
     currency: d.currency,
+    timeSurcharges: (d.time_surcharges ?? []).map((r: any) => ({
+      name: r.name,
+      from: r.from,
+      to: r.to,
+      amount: r.amount,
+      validFrom: r.valid_from,
+      validUntil: r.valid_until,
+    })),
   };
 }

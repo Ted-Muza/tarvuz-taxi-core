@@ -1,16 +1,49 @@
 {
   "name": "Бўка",
   "city": {
-    "min_cost": 5000, "boarding": 5000, "included_km": 0.001,
-    "steps": [{"up_to_km": 1, "price": 3500}],
+    "min_cost": 5000,
+    "boarding": 5000,
+    "included_km": 0.001,
+    "steps": [
+      {
+        "up_to_km": 1,
+        "price": 3500
+      }
+    ],
     "price_after": 3000
   },
   "country": {
-    "min_cost": 6000, "boarding": 6000, "included_km": 0.01,
-    "steps": [{"up_to_km": 3, "price": 3500}, {"up_to_km": 5, "price": 3400}],
+    "min_cost": 6000,
+    "boarding": 6000,
+    "included_km": 0.01,
+    "steps": [
+      {
+        "up_to_km": 3,
+        "price": 3500
+      },
+      {
+        "up_to_km": 5,
+        "price": 3400
+      }
+    ],
     "price_after": 3300
   },
-  "free_wait_min": 2, "wait_price_min": 600, "wait_in_minimum": true,
-  "stop_price_min": 600, "idle_price_min": 0, "idle_speed_kmh": 5,
-  "round_to": 100, "round_up": true, "currency": "сум"
+  "free_wait_min": 2,
+  "wait_price_min": 600,
+  "wait_in_minimum": true,
+  "stop_price_min": 600,
+  "idle_price_min": 0,
+  "idle_speed_kmh": 5,
+  "round_to": 100,
+  "round_up": true,
+  "currency": "сум",
+  "time_surcharges": [
+    {
+      "name": "Ночная надбавка",
+      "from": "22:00",
+      "to": "08:00",
+      "amount": 1000,
+      "valid_until": "2027-03-01"
+    }
+  ]
 }

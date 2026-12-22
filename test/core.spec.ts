@@ -1,6 +1,6 @@
 import boka from '../seed/tariff_boka.json';
 import {
-  Actor, calculate, Candidate, driverDelta, Fix, measure, Order, pointInPolygon,
+  activeTimeSurcharges, Actor, calculate, Candidate, driverDelta, Fix, measure, Order, pointInPolygon,
   rank, State, tariffFromJson, TransitionError,
 } from '../src/core';
 
@@ -32,6 +32,29 @@ describe('тариф', () => {
     const r = calculate(BOKA, { cityKm: 3 }, [{ name: 'Багаж', amount: 2000 }, { name: '5 kishi', percent: 25 }]);
     expect(r.total).toBe(up100(14500 + 2000 + 14500 * 0.25));
     expect(r.surcharges).toContainEqual({ name: 'Багаж', amount: 2000 });
+  });
+});
+
+describe('ночная надбавка', () => {
+  // время Ташкента = UTC+5
+  const at = (local: string) => new Date(`${local}:00+05:00`);
+  const night = (local: string) => activeTimeSurcharges(BOKA, at(local));
+
+  it('действует с 22:00 до 08:00', () => {
+    expect(night('2026-12-23T21:59')).toEqual([]);
+    expect(night('2026-12-23T22:00')).toEqual([{ name: 'Ночная надбавка', amount: 1000 }]);
+    expect(night('2026-12-24T03:30')).toHaveLength(1);
+    expect(night('2026-12-24T07:59')).toHaveLength(1);
+    expect(night('2026-12-24T08:00')).toEqual([]);
+    expect(night('2026-12-24T14:00')).toEqual([]);
+  });
+  it('прибавляет 1 000 сум к заказу', () => {
+    expect(calculate(BOKA, { cityKm: 3 }, night('2026-12-23T23:10')).total).toBe(15500);
+    expect(calculate(BOKA, { cityKm: 3 }, night('2026-12-23T12:00')).total).toBe(14500);
+  });
+  it('перестаёт действовать с 1 марта', () => {
+    expect(night('2027-02-28T23:00')).toHaveLength(1);
+    expect(night('2027-03-01T23:00')).toEqual([]);
   });
 });
 

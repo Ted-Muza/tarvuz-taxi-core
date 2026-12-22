@@ -19,7 +19,7 @@
 
 ```
 npm install
-npm test          # 24 проверки логики
+npm test          # проверки логики
 npm run build
 npm start         # порт 3100, меняется переменной PORT
 ```

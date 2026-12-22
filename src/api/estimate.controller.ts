@@ -1,11 +1,13 @@
 import { BadRequestException, Body, Controller, Get, Post } from '@nestjs/common';
-import { calculate, Fix, measure, Surcharge, TripMeter } from '../core';
+import { activeTimeSurcharges, calculate, Fix, measure, Surcharge, TripMeter } from '../core';
 import { TariffRegistry } from './tariff.registry';
 
 interface EstimateBody {
   tariff: string;
   trip: TripMeter;
   surcharges?: Surcharge[];
+  /** когда создан заказ (ISO); по умолчанию сейчас. От него зависит ночная надбавка. */
+  at?: string;
 }
 
 interface MeterBody {
@@ -14,7 +16,15 @@ interface MeterBody {
   waitMin?: number;
   stopMin?: number;
   surcharges?: Surcharge[];
+  at?: string;
 }
+
+const when = (at?: string): Date => {
+  if (!at) return new Date();
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) throw new BadRequestException('поле at должно быть датой в формате ISO');
+  return d;
+};
 
 const num = (v: unknown, name: string): number => {
   if (v == null) return 0;
@@ -44,7 +54,8 @@ export class EstimateController {
       stopMin: num(body.trip.stopMin, 'trip.stopMin'),
       idleMin: num(body.trip.idleMin, 'trip.idleMin'),
     };
-    return calculate(this.tariffs.get(body.tariff), trip, body.surcharges ?? []);
+    const tariff = this.tariffs.get(body.tariff);
+    return calculate(tariff, trip, [...activeTimeSurcharges(tariff, when(body.at)), ...(body.surcharges ?? [])]);
   }
 
   /** Пересчёт записанного трека: километры, простой и сумма. */
@@ -63,7 +74,7 @@ export class EstimateController {
         waitMin: num(body.waitMin, 'waitMin'),
         stopMin: num(body.stopMin, 'stopMin'),
       },
-      body.surcharges ?? [],
+      [...activeTimeSurcharges(tariff, when(body.at)), ...(body.surcharges ?? [])],
     );
     return { meter, receipt };
   }
