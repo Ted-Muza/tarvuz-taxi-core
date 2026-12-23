@@ -56,7 +56,7 @@ export class TaxiController {
   @Roles('driver', 'operator')
   @Get('orders/air')
   async air(@Who() who: Principal, @Query('groupId') groupId?: string) {
-    if (who.kind === 'driver') return this.orders.air(await this.drivers.groupsOf(who.id));
+    if (who.kind === 'driver') return this.orders.air(await this.drivers.groupsOf(who.id), await this.drivers.positionOf(who.id));
     return this.orders.air(int(groupId, 'groupId'));
   }
 

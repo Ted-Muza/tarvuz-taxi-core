@@ -237,6 +237,39 @@ describeDb('заказы на базе данных', () => {
     expect(await orders.air([groupId, comfort])).toHaveLength(1);
   });
 
+  it('баланс ниже −5 000: заказы не приходят и из эфира не берутся', async () => {
+    await db.query('UPDATE drivers SET balance = -5001 WHERE id=$1', [near]);
+    const o = await order();
+    expect(o.driver?.id).toBe(far); // ближнего с минусом пропустили
+    await orders.refuse(o.id, far);
+    expect((await orders.get(o.id)).state).toBe(State.SEARCHING);
+    await expect(orders.accept(o.id, near)).rejects.toThrow(/баланс ниже/);
+    await db.query('UPDATE drivers SET balance = -5000 WHERE id=$1', [near]);
+    expect((await orders.accept(o.id, near)).state).toBe(State.ASSIGNED); // ровно −5 000 ещё можно
+  });
+
+  it('отказаться от принятого заказа можно только в первые 5 минут', async () => {
+    const o = await order();
+    await orders.accept(o.id, near);
+    await db.query(`UPDATE orders SET assigned_at = now() - interval '301 seconds' WHERE id=$1`, [o.id]);
+    await expect(orders.refuse(o.id, near)).rejects.toThrow(/первые 5 мин/);
+    await db.query(`UPDATE orders SET assigned_at = now() - interval '200 seconds' WHERE id=$1`, [o.id]);
+    expect((await orders.refuse(o.id, near)).driver?.id).toBe(far);
+  });
+
+  it('свободный заказ виден и доступен водителю только в радиусе 8 км', async () => {
+    await drivers.setOnline(near, false);
+    await drivers.setOnline(far, false);
+    const o = await order();
+    await db.query('UPDATE drivers SET online = true');
+    await drivers.position(near, A.lat + 7900 / 111195, A.lon);
+    await drivers.position(far, A.lat + 8200 / 111195, A.lon);
+    expect(await orders.air(groupId, await drivers.positionOf(near))).toHaveLength(1);
+    expect(await orders.air(groupId, await drivers.positionOf(far))).toHaveLength(0);
+    await expect(orders.accept(o.id, far)).rejects.toThrow(/слишком далеко/);
+    expect((await orders.accept(o.id, near)).state).toBe(State.ASSIGNED);
+  });
+
   it('подмена GPS помечает заказ на проверку', async () => {
     const o = await order();
     await orders.accept(o.id, near);

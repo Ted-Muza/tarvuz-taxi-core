@@ -40,6 +40,11 @@ export class DriversService {
     return { driverId, groups: await this.groupsOf(driverId) };
   }
 
+  async positionOf(driverId: number): Promise<{ lat: number | null; lon: number | null }> {
+    const r = (await this.db.query('SELECT lat, lon FROM drivers WHERE id=$1', [driverId])).rows[0];
+    return { lat: r?.lat ?? null, lon: r?.lon ?? null };
+  }
+
   async serviceOf(driverId: number): Promise<number> {
     const r = (await this.db.query('SELECT service_id FROM drivers WHERE id=$1', [driverId])).rows[0];
     if (!r) throw new NotFoundException('водитель не найден');

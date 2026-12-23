@@ -33,7 +33,15 @@ export interface FinishDto {
 const ROAD_FACTOR = 1.3;
 const ACTIVE = `state NOT IN ('done','cancelled','no_show')`;
 /** Правила подбора по умолчанию; у группы экипажей могут быть свои (crew_groups.dispatch). */
-export const DISPATCH_DEFAULTS = { radius_m: 500, offer_timeout_s: 15, max_offers: 3 };
+export const DISPATCH_DEFAULTS = {
+  radius_m: 500, // в каком радиусе заказ предлагается автоматически
+  offer_timeout_s: 15, // сколько секунд водитель думает
+  max_offers: 3, // скольким водителям по очереди предлагается заказ до эфира
+  min_balance: -5000, // при балансе ниже этого водитель заказов не получает и не берёт
+  refuse_window_s: 300, // после принятия отказаться можно только в это время
+  air_radius_m: 8000, // свободные заказы видны и доступны водителю в этом радиусе
+};
+type Rules = typeof DISPATCH_DEFAULTS;
 
 export const normPhone = (raw: string): string => {
   const digits = String(raw ?? '').replace(/\D/g, '');
@@ -92,7 +100,7 @@ export class OrdersService {
   accept(orderId: number, driverId: number) {
     return this.act(orderId, async (db, o) => {
       if (o.state === State.OFFERED && o.driver_id !== driverId) throw new ConflictException('заказ предложен другому водителю');
-      if (o.state === State.SEARCHING) await this.reserveDriver(db, driverId, orderId, o.group_id);
+      if (o.state === State.SEARCHING) await this.reserveDriver(db, driverId, orderId, o.group_id, true);
       await this.move(db, orderId, State.ASSIGNED, Actor.DRIVER, { actorId: driverId, driverId });
       await db.query('UPDATE orders SET assigned_at = now() WHERE id=$1', [orderId]);
     });
@@ -102,6 +110,11 @@ export class OrdersService {
   refuse(orderId: number, driverId: number, reason = 'отказ водителя') {
     return this.act(orderId, async (db, o) => {
       this.own(o, driverId);
+      if (o.state !== State.OFFERED && o.assigned_at) {
+        const rules = await this.rules(db, o.group_id);
+        const passed = (Date.now() - new Date(o.assigned_at).getTime()) / 1000;
+        if (passed > rules.refuse_window_s) throw new ConflictException(`отказаться от принятого заказа можно только в первые ${Math.round(rules.refuse_window_s / 60)} мин; позвоните оператору`);
+      }
       await this.move(db, orderId, State.SEARCHING, Actor.DRIVER, { actorId: driverId, reason });
       await this.freeDriver(db, driverId);
       await this.dispatch(db, orderId);
@@ -229,10 +242,19 @@ export class OrdersService {
   }
 
   /** Свободные заказы группы: «эфир», из которого водитель может взять заказ сам. */
-  async air(groupIds: number | number[]) {
+  async air(groupIds: number | number[], from?: { lat: number | null; lon: number | null }) {
     const ids = Array.isArray(groupIds) ? groupIds : [groupIds];
-    const rows = (await this.db.query(`SELECT id, group_id, pickup_text, dest_text, estimate, required_attrs, created_at FROM orders WHERE group_id = ANY($1) AND state='searching' ORDER BY created_at`, [ids])).rows;
-    return rows.map((r) => ({ id: Number(r.id), groupId: r.group_id, pickup: r.pickup_text, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), requiredAttrs: r.required_attrs, createdAt: r.created_at }));
+    const rows = (
+      await this.db.query(
+        `SELECT o.id, o.group_id, o.pickup_text, o.pickup_lat, o.pickup_lon, o.dest_text, o.estimate, o.required_attrs, o.created_at, g.dispatch
+         FROM orders o JOIN crew_groups g ON g.id = o.group_id WHERE o.group_id = ANY($1) AND o.state='searching' ORDER BY o.created_at`,
+        [ids],
+      )
+    ).rows;
+    return rows
+      .map((r) => ({ r, distanceM: from?.lat != null && from.lon != null && r.pickup_lat != null ? Math.round(haversineM(from.lat, from.lon, r.pickup_lat, r.pickup_lon)) : null }))
+      .filter(({ r, distanceM }) => distanceM == null || distanceM <= ({ ...DISPATCH_DEFAULTS, ...(r.dispatch ?? {}) }).air_radius_m)
+      .map(({ r, distanceM }) => ({ id: Number(r.id), groupId: r.group_id, pickup: r.pickup_text, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), requiredAttrs: r.required_attrs, distanceM, createdAt: r.created_at }));
   }
 
   // ---------- внутреннее ----------
@@ -343,7 +365,7 @@ export class OrdersService {
     const best = rank([o.pickup_lat, o.pickup_lon], o.group_id, candidates, {
       excluded: o.refused_by,
       required: o.required_attrs,
-      config: { minBalance: -1e12, maxRadiusM: rules.radius_m },
+      config: { minBalance: rules.min_balance, maxRadiusM: rules.radius_m },
     })[0];
     if (!best) return false;
     await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [best.candidate.driverId, orderId]);
@@ -352,12 +374,23 @@ export class OrdersService {
     return true;
   }
 
-  private async reserveDriver(db: Db, driverId: number, orderId: number, groupId: number) {
-    const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, active, attributes FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+  private async rules(db: Db, groupId: number): Promise<Rules> {
+    const g = (await db.query('SELECT dispatch FROM crew_groups WHERE id=$1', [groupId])).rows[0];
+    return { ...DISPATCH_DEFAULTS, ...(g?.dispatch ?? {}) };
+  }
+
+  private async reserveDriver(db: Db, driverId: number, orderId: number, groupId: number, fromAir = false) {
+    const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, active, attributes, balance, lat, lon FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
     if (!d || !d.active) throw new NotFoundException('водитель не найден');
     const extra = d.group_id === groupId || (await db.query('SELECT 1 FROM driver_groups WHERE driver_id=$1 AND group_id=$2 AND enabled', [driverId, groupId])).rowCount;
     if (!extra) throw new ConflictException('водитель из другой группы');
-    const need = (await db.query('SELECT required_attrs FROM orders WHERE id=$1', [orderId])).rows[0].required_attrs as string[];
+    const rules = await this.rules(db, groupId);
+    if (Number(d.balance) < rules.min_balance) throw new ConflictException(`баланс ниже ${rules.min_balance}: пополните счёт`);
+    const ord = (await db.query('SELECT required_attrs, pickup_lat, pickup_lon FROM orders WHERE id=$1', [orderId])).rows[0];
+    if (fromAir && ord.pickup_lat != null && d.lat != null && haversineM(d.lat, d.lon, ord.pickup_lat, ord.pickup_lon) > rules.air_radius_m) {
+      throw new ConflictException('заказ слишком далеко');
+    }
+    const need = ord.required_attrs as string[];
     const missing = need.filter((a) => !(d.attributes as string[]).includes(a));
     if (missing.length) throw new ConflictException(`у водителя нет: ${missing.join(', ')}`);
     if (d.busy_order_id != null && Number(d.busy_order_id) !== orderId) throw new ConflictException('водитель занят другим заказом');
