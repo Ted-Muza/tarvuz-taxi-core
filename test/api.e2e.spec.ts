@@ -64,7 +64,7 @@ describeDb('вход по ролям и мгновенные сообщения'
       return id as number;
     };
     d1 = await add('+998900000401', 200);
-    d2 = await add('+998900000402', 800);
+    d2 = await add('+998900000402', 400);
 
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = mod.createNestApplication();
@@ -144,11 +144,11 @@ describeDb('вход по ролям и мгновенные сообщения'
     const [s1, s2] = await Promise.all([connect('d1'), connect('d2')]);
     const o = (await http.post('/api/v1/orders').set(as('oper')).send(body()).expect(201)).body;
     const orders = app.get(OrdersService);
-    expect(await orders.expireOffers(20)).toBe(0); // время ещё не вышло
+    expect(await orders.expireOffers(15)).toBe(0); // время ещё не вышло
     await db.query(`UPDATE orders SET offered_at = now() - interval '30 seconds' WHERE id=$1`, [o.id]);
     const lost = next(s1, 'order', (x) => x.id === o.id && x.driver?.id !== d1);
     const got = next(s2, 'order', (x) => x.state === 'offered');
-    expect(await orders.expireOffers(20)).toBe(1);
+    expect(await orders.expireOffers(15)).toBe(1);
     await lost;
     expect((await got).driver.id).toBe(d2);
     expect((await db.query('SELECT busy_order_id FROM drivers WHERE id=$1', [d1])).rows[0].busy_order_id).toBeNull();

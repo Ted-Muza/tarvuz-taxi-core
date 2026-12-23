@@ -22,8 +22,8 @@ describeDb('заказы на базе данных', () => {
   const NIGHT = '2026-12-21T23:10:00+05:00';
   let serviceId: number;
   let groupId: number;
-  let near: number; // водитель в 300 м от адреса
-  let far: number; // водитель в 900 м
+  let near: number; // водитель в 200 м от адреса
+  let far: number; // водитель в 450 м
 
   const track = (km: number): Fix[] =>
     Array.from({ length: Math.round(km * 20) + 1 }, (_, i) => ({ t: 1_800_000_000 + i * 5, lat: A.lat + (i * 50) / 111195, lon: A.lon, accuracyM: 6 }));
@@ -52,8 +52,8 @@ describeDb('заказы на базе данных', () => {
   });
   beforeEach(async () => {
     await db.query('UPDATE drivers SET busy_order_id = NULL; TRUNCATE order_events, tracks, driver_ledger, orders, drivers, clients RESTART IDENTITY CASCADE;');
-    near = await addDriver('+998900000301', 300);
-    far = await addDriver('+998900000302', 900);
+    near = await addDriver('+998900000301', 200);
+    far = await addDriver('+998900000302', 450);
   });
   afterAll(() => db.onModuleDestroy());
 
@@ -177,6 +177,44 @@ describeDb('заказы на базе данных', () => {
     await expect(order()).rejects.toThrow(/чёрном списке/);
     await expect(order({ clientPhone: '+998901112233', attributes: ['Нет такого'] })).rejects.toThrow(/неизвестные атрибуты/);
     await expect(order({ clientPhone: '12' })).rejects.toThrow(/номер телефона/);
+  });
+
+  it('дальше 500 метров заказ не предлагается, а ждёт в эфире; радиус меняется в настройках группы', async () => {
+    await drivers.position(near, A.lat + 600 / 111195, A.lon);
+    await drivers.position(far, A.lat + 900 / 111195, A.lon);
+    const o = await order();
+    expect(o.state).toBe(State.SEARCHING);
+    expect((await orders.accept(o.id, far)).state).toBe(State.ASSIGNED); // из эфира берёт любой
+    await db.query(`UPDATE crew_groups SET dispatch = '{"radius_m": 1000}' WHERE id=$1`, [groupId]);
+    const o2 = await order({ clientPhone: '+998901112233' });
+    expect(o2.driver?.id).toBe(near);
+    await db.query(`UPDATE crew_groups SET dispatch = '{}' WHERE id=$1`, [groupId]);
+  });
+
+  it('заказ с обязательным атрибутом получает только водитель с этим атрибутом', async () => {
+    await db.query(`INSERT INTO attributes (service_id, name, amount, requires_driver) VALUES ($1, 'Верхний багажник', 3000, true) ON CONFLICT DO NOTHING`, [serviceId]);
+    await db.query(`UPDATE drivers SET attributes = '{"Верхний багажник"}' WHERE id=$1`, [far]);
+    const o = await order({ attributes: ['Верхний багажник'] });
+    expect(o.driver?.id).toBe(far); // ближний без багажника пропущен
+    expect(o.requiredAttrs).toEqual(['Верхний багажник']);
+    await orders.refuse(o.id, far);
+    expect((await orders.get(o.id)).state).toBe(State.SEARCHING);
+    await expect(orders.accept(o.id, near)).rejects.toThrow(/нет: Верхний багажник/); // и из эфира не возьмёт
+    await expect(orders.assign(o.id, near)).rejects.toThrow(/нет: Верхний багажник/);
+  });
+
+  it('после трёх предложений без ответа заказ больше никому не навязывается и остаётся в эфире', async () => {
+    const third = await addDriver('+998900000303', 480);
+    const o = await order();
+    for (const d of [near, far, third]) {
+      expect((await orders.get(o.id)).driver?.id).toBe(d);
+      await db.query(`UPDATE orders SET offered_at = now() - interval '1 minute' WHERE id=$1`, [o.id]);
+      expect(await orders.expireOffers()).toBe(1);
+    }
+    const fourth = await addDriver('+998900000304', 100);
+    expect(await orders.redispatch(serviceId)).toBe(0);
+    expect((await orders.get(o.id)).state).toBe(State.SEARCHING);
+    expect((await orders.accept(o.id, fourth)).state).toBe(State.ASSIGNED);
   });
 
   it('подмена GPS помечает заказ на проверку', async () => {

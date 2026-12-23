@@ -1,0 +1,36 @@
+# Тестовая установка на одном компьютере: сервер такси и его база.
+# Запуск: скопировать .env.example в .env, вписать DB_PASSWORD и JWT_SECRET, затем `docker compose up -d --build`.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tarvuz
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?впишите DB_PASSWORD в .env}
+      POSTGRES_DB: tarvuz_taxi
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tarvuz -d tarvuz_taxi"]
+      interval: 5s
+      retries: 20
+    # наружу база не открыта: к ней ходит только сервер такси
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3100
+      DATABASE_URL: postgresql://tarvuz:${DB_PASSWORD}@db:5432/tarvuz_taxi
+      JWT_SECRET: ${JWT_SECRET:?впишите JWT_SECRET в .env}
+      API_KEY: ${API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    ports:
+      # только этот компьютер; телефоны подключаются через закрытый туннель, а не напрямую
+      - "127.0.0.1:3100:3100"
+
+volumes:
+  dbdata:

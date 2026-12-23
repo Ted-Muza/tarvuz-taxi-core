@@ -32,6 +32,8 @@ export interface FinishDto {
 /** Пока нет маршрутизатора, расстояние по дорогам оценивается как прямая × этот коэффициент. */
 const ROAD_FACTOR = 1.3;
 const ACTIVE = `state NOT IN ('done','cancelled','no_show')`;
+/** Правила подбора по умолчанию; у группы экипажей могут быть свои (crew_groups.dispatch). */
+export const DISPATCH_DEFAULTS = { radius_m: 500, offer_timeout_s: 15, max_offers: 3 };
 
 export const normPhone = (raw: string): string => {
   const digits = String(raw ?? '').replace(/\D/g, '');
@@ -59,7 +61,7 @@ export class OrdersService {
       ).rows[0];
       if (client.category === 'black') throw new ConflictException('клиент в чёрном списке');
 
-      const surcharges = await this.attributeSurcharges(db, dto.serviceId, dto.attributes ?? []);
+      const { surcharges, required } = await this.attributeSurcharges(db, dto.serviceId, dto.attributes ?? []);
       const tariff = await this.tariff(db, group.tariff_id);
       const now = new Date();
       let estimate: number | null = null;
@@ -71,11 +73,11 @@ export class OrdersService {
       const row = (
         await db.query(
           `INSERT INTO orders (service_id, group_id, tariff_id, client_id, contact_phone, passenger, source, pickup_text, pickup_lat, pickup_lon,
-                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at, required_attrs)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
           [dto.serviceId, dto.groupId, group.tariff_id, client.id, dto.contactPhone ? normPhone(dto.contactPhone) : null, dto.passenger ?? null,
             dto.source ?? 'phone', a.text, a.lat ?? null, a.lon ?? null, b?.text ?? null, b?.lat ?? null, b?.lon ?? null, dto.comment ?? null,
-            JSON.stringify(surcharges), estimate, now],
+            JSON.stringify(surcharges), estimate, now, required],
         )
       ).rows[0];
       await this.move(db, row.id, State.SEARCHING, operatorId ? Actor.OPERATOR : Actor.SYSTEM, { actorId: operatorId });
@@ -264,8 +266,14 @@ export class OrdersService {
   }
 
   /** Снимает предложения, на которые водитель не ответил за отведённое время, и предлагает заказ следующему. */
-  async expireOffers(timeoutS = Number(process.env.OFFER_TIMEOUT_S ?? 20)): Promise<number> {
-    const rows = (await this.db.query(`SELECT id, driver_id FROM orders WHERE state='offered' AND offered_at < now() - make_interval(secs => $1)`, [timeoutS])).rows;
+  async expireOffers(defaultS = DISPATCH_DEFAULTS.offer_timeout_s): Promise<number> {
+    const rows = (
+      await this.db.query(
+        `SELECT o.id, o.driver_id FROM orders o JOIN crew_groups g ON g.id = o.group_id
+         WHERE o.state='offered' AND o.offered_at < now() - make_interval(secs => COALESCE((g.dispatch->>'offer_timeout_s')::int, $1))`,
+        [defaultS],
+      )
+    ).rows;
     let n = 0;
     for (const r of rows) {
       const done = await this.db.tx(async (db) => {
@@ -306,10 +314,21 @@ export class OrdersService {
     await db.query('INSERT INTO order_events (order_id, actor, actor_id, from_state, to_state, reason) VALUES ($1,$2,$3,$4,$5,$6)', [orderId, actor, opts.actorId ?? null, ev.from, ev.to, opts.reason ?? null]);
   }
 
-  /** Предлагает заказ лучшему свободному водителю группы. Нет подходящих — заказ остаётся в эфире. */
+  /**
+   * Предлагает заказ одному водителю: ближайшему в радиусе группы, у которого есть нужные атрибуты.
+   * Если подходящих нет или заказ уже предлагали положенное число раз, он остаётся в эфире.
+   */
   private async dispatch(db: Db, orderId: number): Promise<boolean> {
-    const o = (await db.query('SELECT group_id, pickup_lat, pickup_lon, refused_by FROM orders WHERE id=$1', [orderId])).rows[0];
+    const o = (
+      await db.query(
+        `SELECT o.group_id, o.pickup_lat, o.pickup_lon, o.refused_by, o.required_attrs, o.offers_count, g.dispatch
+         FROM orders o JOIN crew_groups g ON g.id = o.group_id WHERE o.id=$1`,
+        [orderId],
+      )
+    ).rows[0];
     if (o.pickup_lat == null || o.pickup_lon == null) return false; // адрес без координат: назначает оператор или берут из эфира
+    const rules = { ...DISPATCH_DEFAULTS, ...(o.dispatch ?? {}) };
+    if (o.offers_count >= rules.max_offers) return false;
     const drivers = (
       await db.query(
         `SELECT id, lat, lon, group_id, priority, balance, attributes FROM drivers
@@ -319,18 +338,25 @@ export class OrdersService {
       )
     ).rows;
     const candidates: Candidate[] = drivers.map((d) => ({ driverId: d.id, lat: d.lat, lon: d.lon, groupId: d.group_id, priority: d.priority, balance: Number(d.balance), attributes: d.attributes }));
-    const best = rank([o.pickup_lat, o.pickup_lon], o.group_id, candidates, { excluded: o.refused_by, config: { minBalance: -1e12 } })[0];
+    const best = rank([o.pickup_lat, o.pickup_lon], o.group_id, candidates, {
+      excluded: o.refused_by,
+      required: o.required_attrs,
+      config: { minBalance: -1e12, maxRadiusM: rules.radius_m },
+    })[0];
     if (!best) return false;
     await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [best.candidate.driverId, orderId]);
     await this.move(db, orderId, State.OFFERED, Actor.SYSTEM, { driverId: best.candidate.driverId });
-    await db.query('UPDATE orders SET offered_at = now() WHERE id=$1', [orderId]);
+    await db.query('UPDATE orders SET offered_at = now(), offers_count = offers_count + 1 WHERE id=$1', [orderId]);
     return true;
   }
 
   private async reserveDriver(db: Db, driverId: number, orderId: number, groupId: number) {
-    const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, active FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+    const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, active, attributes FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
     if (!d || !d.active) throw new NotFoundException('водитель не найден');
     if (d.group_id !== groupId) throw new ConflictException('водитель из другой группы');
+    const need = (await db.query('SELECT required_attrs FROM orders WHERE id=$1', [orderId])).rows[0].required_attrs as string[];
+    const missing = need.filter((a) => !(d.attributes as string[]).includes(a));
+    if (missing.length) throw new ConflictException(`у водителя нет: ${missing.join(', ')}`);
     if (d.busy_order_id != null && Number(d.busy_order_id) !== orderId) throw new ConflictException('водитель занят другим заказом');
     await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [driverId, orderId]);
   }
@@ -350,12 +376,16 @@ export class OrdersService {
     return tariffFromJson(row.params);
   }
 
-  private async attributeSurcharges(db: Db, serviceId: number, names: string[]): Promise<Surcharge[]> {
-    if (!names.length) return [];
-    const rows = (await db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, names])).rows;
+  /** Доплаты заказа и те атрибуты, которые обязаны быть у водителя. */
+  private async attributeSurcharges(db: Db, serviceId: number, names: string[]): Promise<{ surcharges: Surcharge[]; required: string[] }> {
+    if (!names.length) return { surcharges: [], required: [] };
+    const rows = (await db.query('SELECT name, amount, percent, requires_driver FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, names])).rows;
     const missing = names.filter((n) => !rows.some((r) => r.name === n));
     if (missing.length) throw new BadRequestException(`неизвестные атрибуты: ${missing.join(', ')}`);
-    return rows.map((r) => ({ name: r.name, amount: Number(r.amount), percent: Number(r.percent) }));
+    return {
+      surcharges: rows.map((r) => ({ name: r.name, amount: Number(r.amount), percent: Number(r.percent) })),
+      required: rows.filter((r) => r.requires_driver).map((r) => r.name),
+    };
   }
 }
 
@@ -375,6 +405,7 @@ function view(o: any) {
     destination: o.dest_text ? { text: o.dest_text, lat: o.dest_lat, lon: o.dest_lon } : null,
     comment: o.comment,
     surcharges: o.surcharges,
+    requiredAttrs: o.required_attrs as string[],
     driver: o.driver_id == null ? null : { id: o.driver_id, name: o.driver_name, callsign: o.driver_callsign, car: o.driver_car },
     estimate: n(o.estimate),
     total: n(o.total),
