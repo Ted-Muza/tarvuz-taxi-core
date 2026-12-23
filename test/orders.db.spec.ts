@@ -217,6 +217,26 @@ describeDb('заказы на базе данных', () => {
     expect((await orders.accept(o.id, fourth)).state).toBe(State.ASSIGNED);
   });
 
+  it('водитель «Комфорт» берёт обычные заказы, только если согласился; обычный водитель комфортные не берёт', async () => {
+    const t = (await db.query('SELECT tariff_id, settlement_rule_id FROM crew_groups WHERE id=$1', [groupId])).rows[0];
+    const comfort = (await db.query(`INSERT INTO crew_groups (service_id, name, tariff_id, settlement_rule_id) VALUES ($1,'Комфорт',$2,$3) ON CONFLICT (service_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, [serviceId, t.tariff_id, t.settlement_rule_id])).rows[0].id;
+    await drivers.setOnline(far, false);
+    await db.query('UPDATE drivers SET group_id=$2 WHERE id=$1', [near, comfort]); // ближний теперь «Комфорт»
+    const o1 = await order();
+    expect(o1.state).toBe(State.SEARCHING); // не согласился: обычный заказ ему не приходит
+    await expect(orders.accept(o1.id, near)).rejects.toThrow(/другой группы/);
+    await orders.cancel(o1.id, Actor.OPERATOR, 'проверка');
+
+    expect((await drivers.setExtraGroups(near, [groupId])).groups.sort()).toEqual([groupId, comfort].sort());
+    expect((await order()).driver?.id).toBe(near); // согласился: приходит
+    await drivers.setOnline(far, true);
+    await drivers.position(far, A.lat + 100 / 111195, A.lon);
+    const o3 = await order({ clientPhone: '+998901112233', groupId: comfort });
+    expect(o3.state).toBe(State.SEARCHING); // комфортный заказ обычному водителю не уходит, хотя он рядом и свободен
+    await expect(orders.accept(o3.id, far)).rejects.toThrow(/другой группы/);
+    expect(await orders.air([groupId, comfort])).toHaveLength(1);
+  });
+
   it('подмена GPS помечает заказ на проверку', async () => {
     const o = await order();
     await orders.accept(o.id, near);

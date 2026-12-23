@@ -18,10 +18,32 @@ export class DriversService {
     return { ok: true };
   }
 
-  async groupOf(driverId: number): Promise<number> {
+  /** Все группы, заказы которых водитель берёт: основная и включённые дополнительные. */
+  async groupsOf(driverId: number): Promise<number[]> {
     const r = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1 AND active', [driverId])).rows[0];
     if (!r) throw new NotFoundException('водитель не найден');
-    return r.group_id;
+    const extra = (await this.db.query('SELECT group_id FROM driver_groups WHERE driver_id=$1 AND enabled', [driverId])).rows.map((x) => x.group_id as number);
+    return [...new Set([r.group_id as number, ...extra])];
+  }
+
+  /** Оператор отмечает, заказы каких ещё групп согласился брать водитель. Группы только своей службы. */
+  async setExtraGroups(driverId: number, groupIds: number[]) {
+    const d = (await this.db.query('SELECT service_id, group_id FROM drivers WHERE id=$1 AND active', [driverId])).rows[0];
+    if (!d) throw new NotFoundException('водитель не найден');
+    const ids = [...new Set(groupIds.map(Number))].filter((g) => g !== d.group_id);
+    const ok = (await this.db.query('SELECT id FROM crew_groups WHERE service_id=$1 AND id = ANY($2)', [d.service_id, ids])).rows.map((x) => x.id as number);
+    if (ok.length !== ids.length) throw new BadRequestException('группа не найдена в службе водителя');
+    await this.db.tx(async (db) => {
+      await db.query('DELETE FROM driver_groups WHERE driver_id=$1', [driverId]);
+      for (const g of ok) await db.query('INSERT INTO driver_groups (driver_id, group_id) VALUES ($1,$2)', [driverId, g]);
+    });
+    return { driverId, groups: await this.groupsOf(driverId) };
+  }
+
+  async serviceOf(driverId: number): Promise<number> {
+    const r = (await this.db.query('SELECT service_id FROM drivers WHERE id=$1', [driverId])).rows[0];
+    if (!r) throw new NotFoundException('водитель не найден');
+    return r.service_id;
   }
 
   /** Водители службы для карты и панели оператора. */

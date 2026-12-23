@@ -229,9 +229,10 @@ export class OrdersService {
   }
 
   /** Свободные заказы группы: «эфир», из которого водитель может взять заказ сам. */
-  async air(groupId: number) {
-    const rows = (await this.db.query(`SELECT id, pickup_text, dest_text, estimate, created_at FROM orders WHERE group_id=$1 AND state='searching' ORDER BY created_at`, [groupId])).rows;
-    return rows.map((r) => ({ id: Number(r.id), pickup: r.pickup_text, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), createdAt: r.created_at }));
+  async air(groupIds: number | number[]) {
+    const ids = Array.isArray(groupIds) ? groupIds : [groupIds];
+    const rows = (await this.db.query(`SELECT id, group_id, pickup_text, dest_text, estimate, required_attrs, created_at FROM orders WHERE group_id = ANY($1) AND state='searching' ORDER BY created_at`, [ids])).rows;
+    return rows.map((r) => ({ id: Number(r.id), groupId: r.group_id, pickup: r.pickup_text, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), requiredAttrs: r.required_attrs, createdAt: r.created_at }));
   }
 
   // ---------- внутреннее ----------
@@ -332,12 +333,13 @@ export class OrdersService {
     const drivers = (
       await db.query(
         `SELECT id, lat, lon, group_id, priority, balance, attributes FROM drivers
-         WHERE group_id=$1 AND active AND online AND NOT on_break AND busy_order_id IS NULL AND lat IS NOT NULL
+         WHERE (group_id=$1 OR EXISTS (SELECT 1 FROM driver_groups x WHERE x.driver_id = drivers.id AND x.group_id=$1 AND x.enabled))
+           AND active AND online AND NOT on_break AND busy_order_id IS NULL AND lat IS NOT NULL
            AND seen_at > now() - interval '3 minutes' FOR UPDATE SKIP LOCKED`,
         [o.group_id],
       )
     ).rows;
-    const candidates: Candidate[] = drivers.map((d) => ({ driverId: d.id, lat: d.lat, lon: d.lon, groupId: d.group_id, priority: d.priority, balance: Number(d.balance), attributes: d.attributes }));
+    const candidates: Candidate[] = drivers.map((d) => ({ driverId: d.id, lat: d.lat, lon: d.lon, groupId: o.group_id, priority: d.priority, balance: Number(d.balance), attributes: d.attributes }));
     const best = rank([o.pickup_lat, o.pickup_lon], o.group_id, candidates, {
       excluded: o.refused_by,
       required: o.required_attrs,
@@ -353,7 +355,8 @@ export class OrdersService {
   private async reserveDriver(db: Db, driverId: number, orderId: number, groupId: number) {
     const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, active, attributes FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
     if (!d || !d.active) throw new NotFoundException('водитель не найден');
-    if (d.group_id !== groupId) throw new ConflictException('водитель из другой группы');
+    const extra = d.group_id === groupId || (await db.query('SELECT 1 FROM driver_groups WHERE driver_id=$1 AND group_id=$2 AND enabled', [driverId, groupId])).rowCount;
+    if (!extra) throw new ConflictException('водитель из другой группы');
     const need = (await db.query('SELECT required_attrs FROM orders WHERE id=$1', [orderId])).rows[0].required_attrs as string[];
     const missing = need.filter((a) => !(d.attributes as string[]).includes(a));
     if (missing.length) throw new ConflictException(`у водителя нет: ${missing.join(', ')}`);

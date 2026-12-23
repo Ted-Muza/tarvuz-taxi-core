@@ -56,7 +56,7 @@ export class TaxiController {
   @Roles('driver', 'operator')
   @Get('orders/air')
   async air(@Who() who: Principal, @Query('groupId') groupId?: string) {
-    if (who.kind === 'driver') return this.orders.air(await this.drivers.groupOf(who.id));
+    if (who.kind === 'driver') return this.orders.air(await this.drivers.groupsOf(who.id));
     return this.orders.air(int(groupId, 'groupId'));
   }
 
@@ -124,6 +124,15 @@ export class TaxiController {
     const id = int(serviceId ?? who.serviceId, 'serviceId');
     sameService(who, id);
     return this.drivers.list(id);
+  }
+
+  /** Оператор отмечает, заказы каких ещё групп берёт водитель (например «Комфорт» берёт и обычные). */
+  @Roles('operator')
+  @Post('drivers/:id/groups')
+  async groups(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { groupIds: number[] }) {
+    sameService(who, await this.drivers.serviceOf(id));
+    if (!Array.isArray(b?.groupIds)) throw new BadRequestException('нужен список groupIds');
+    return this.drivers.setExtraGroups(id, b.groupIds);
   }
 
   @Roles('driver')

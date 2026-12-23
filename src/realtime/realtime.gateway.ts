@@ -45,7 +45,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
       if (who.kind === 'driver') {
         const d = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1 AND active', [who.id])).rows[0];
         if (!d) throw new Error('нет водителя');
-        socket.join([`driver:${who.id}`, `group:${d.group_id}`]);
+        const extra = (await this.db.query('SELECT group_id FROM driver_groups WHERE driver_id=$1 AND enabled', [who.id])).rows;
+        socket.join([`driver:${who.id}`, `group:${d.group_id}`, ...extra.map((x) => `group:${x.group_id}`)]);
       } else if (who.role === 'admin' && who.serviceId == null) socket.join('service:all');
       else if (who.serviceId != null && (who.role === 'operator' || who.role === 'admin' || who.role === 'partner')) socket.join(`service:${who.serviceId}`);
       else throw new Error('нет доступа');
