@@ -4,6 +4,7 @@ import {
   State, Surcharge, Tariff, tariffFromJson, TransitionError,
 } from '../core';
 import { Db, DbService } from '../db/db.service';
+import { Notifier } from '../realtime/notifier';
 
 export interface CreateOrderDto {
   serviceId: number;
@@ -40,7 +41,7 @@ export const normPhone = (raw: string): string => {
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly db: DbService) {}
+  constructor(private readonly db: DbService, private readonly notifier: Notifier = new Notifier()) {}
 
   // ---------- создание ----------
   async create(dto: CreateOrderDto, operatorId?: number) {
@@ -81,7 +82,7 @@ export class OrdersService {
       await this.dispatch(db, row.id);
       return Number(row.id);
     });
-    return this.get(id);
+    return this.announce(id);
   }
 
   // ---------- действия водителя ----------
@@ -189,10 +190,12 @@ export class OrdersService {
     const ids = (await this.db.query(`SELECT id FROM orders WHERE service_id=$1 AND state='searching' ORDER BY created_at`, [serviceId])).rows.map((r) => Number(r.id));
     let offered = 0;
     for (const id of ids) {
-      offered += await this.db.tx(async (db) => {
+      const got = await this.db.tx(async (db) => {
         const o = await this.lock(db, id);
         return o.state === State.SEARCHING && (await this.dispatch(db, id)) ? 1 : 0;
       });
+      if (got) await this.announce(id);
+      offered += got;
     }
     return offered;
   }
@@ -231,13 +234,54 @@ export class OrdersService {
 
   // ---------- внутреннее ----------
   private async act(orderId: number, fn: (db: Db, order: any) => Promise<void>) {
+    let before: number | null = null;
     try {
-      await this.db.tx(async (db) => fn(db, await this.lock(db, orderId)));
+      await this.db.tx(async (db) => {
+        const order = await this.lock(db, orderId);
+        before = order.driver_id;
+        await fn(db, order);
+      });
     } catch (e) {
       if (e instanceof TransitionError) throw new ConflictException(e.message);
       throw e;
     }
-    return this.get(orderId);
+    return this.announce(orderId, before);
+  }
+
+  /** Рассылает новое состояние заказа операторам службы, водителю заказа и тому, с кого заказ сняли. */
+  private async announce(orderId: number, previousDriver: number | null = null) {
+    const order = await this.get(orderId);
+    const driverIds = [...new Set([order.driver?.id, previousDriver].filter((x): x is number => x != null))];
+    this.notifier.order({ serviceId: order.serviceId, driverIds, airGroupId: order.state === State.SEARCHING ? order.groupId : null, order });
+    return order;
+  }
+
+  /** Служба заказа: по ней проверяется, что оператор работает со своими заказами. */
+  async serviceOf(orderId: number): Promise<number> {
+    const r = (await this.db.query('SELECT service_id FROM orders WHERE id=$1', [orderId])).rows[0];
+    if (!r) throw new NotFoundException('заказ не найден');
+    return r.service_id;
+  }
+
+  /** Снимает предложения, на которые водитель не ответил за отведённое время, и предлагает заказ следующему. */
+  async expireOffers(timeoutS = Number(process.env.OFFER_TIMEOUT_S ?? 20)): Promise<number> {
+    const rows = (await this.db.query(`SELECT id, driver_id FROM orders WHERE state='offered' AND offered_at < now() - make_interval(secs => $1)`, [timeoutS])).rows;
+    let n = 0;
+    for (const r of rows) {
+      const done = await this.db.tx(async (db) => {
+        const o = await this.lock(db, Number(r.id));
+        if (o.state !== State.OFFERED || o.driver_id !== r.driver_id) return false;
+        await this.move(db, o.id, State.SEARCHING, Actor.SYSTEM, { reason: 'водитель не ответил' });
+        await this.freeDriver(db, r.driver_id);
+        await this.dispatch(db, o.id);
+        return true;
+      });
+      if (done) {
+        n++;
+        await this.announce(Number(r.id), r.driver_id);
+      }
+    }
+    return n;
   }
 
   private async lock(db: Db, orderId: number) {
@@ -279,6 +323,7 @@ export class OrdersService {
     if (!best) return false;
     await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [best.candidate.driverId, orderId]);
     await this.move(db, orderId, State.OFFERED, Actor.SYSTEM, { driverId: best.candidate.driverId });
+    await db.query('UPDATE orders SET offered_at = now() WHERE id=$1', [orderId]);
     return true;
   }
 
@@ -319,6 +364,8 @@ const n = (v: unknown) => (v == null ? null : Number(v));
 function view(o: any) {
   return {
     id: Number(o.id),
+    serviceId: o.service_id as number,
+    groupId: o.group_id as number,
     state: o.state as State,
     source: o.source,
     client: { phone: o.client_phone, name: o.client_name },

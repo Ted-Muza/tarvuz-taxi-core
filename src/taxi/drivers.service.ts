@@ -18,6 +18,12 @@ export class DriversService {
     return { ok: true };
   }
 
+  async groupOf(driverId: number): Promise<number> {
+    const r = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1 AND active', [driverId])).rows[0];
+    if (!r) throw new NotFoundException('водитель не найден');
+    return r.group_id;
+  }
+
   /** Водители службы для карты и панели оператора. */
   async list(serviceId: number) {
     const rows = (

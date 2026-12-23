@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Get, Post } from '@nestjs/common';
+import { Roles } from '../auth/auth.guard';
 import { activeTimeSurcharges, calculate, Fix, measure, Surcharge, TripMeter } from '../core';
 import { TariffRegistry } from './tariff.registry';
 
@@ -34,6 +35,7 @@ const num = (v: unknown, name: string): number => {
   return v;
 };
 
+@Roles('operator', 'partner', 'driver', 'system')
 @Controller()
 export class EstimateController {
   constructor(private readonly tariffs: TariffRegistry) {}

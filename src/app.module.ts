@@ -1,17 +1,25 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { ApiKeyGuard } from './api/api-key.guard';
+import { AuthController } from './api/auth.controller';
 import { EstimateController } from './api/estimate.controller';
 import { HealthController } from './api/health.controller';
 import { TariffRegistry } from './api/tariff.registry';
 import { TaxiController } from './api/taxi.controller';
+import { AuthGuard } from './auth/auth.guard';
+import { AuthService } from './auth/auth.service';
 import { DbService } from './db/db.service';
+import { Notifier } from './realtime/notifier';
+import { RealtimeGateway } from './realtime/realtime.gateway';
 import { ClientsService } from './taxi/clients.service';
 import { DriversService } from './taxi/drivers.service';
 import { OrdersService } from './taxi/orders.service';
 
 @Module({
-  controllers: [HealthController, EstimateController, TaxiController],
-  providers: [TariffRegistry, DbService, OrdersService, DriversService, ClientsService, { provide: APP_GUARD, useClass: ApiKeyGuard }],
+  controllers: [HealthController, AuthController, EstimateController, TaxiController],
+  providers: [
+    TariffRegistry, DbService, Notifier, AuthService, DriversService, ClientsService, RealtimeGateway,
+    { provide: OrdersService, useFactory: (db: DbService, n: Notifier) => new OrdersService(db, n), inject: [DbService, Notifier] },
+    { provide: APP_GUARD, useClass: AuthGuard },
+  ],
 })
 export class AppModule {}
