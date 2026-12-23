@@ -158,6 +158,23 @@ export class TaxiController {
     return this.drivers.ledger(id);
   }
 
+  /** Оборот водителя за месяц и с начала года: для его налога и для учёта комиссии службы. */
+  @Roles('driver', 'operator', 'partner')
+  @Get('drivers/:id/turnover')
+  async turnover(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Query('month') month: string) {
+    selfOnly(who, id);
+    if (who.kind !== 'driver') sameService(who, await this.drivers.serviceOf(id));
+    return this.drivers.turnover(id, month);
+  }
+
+  @Roles('driver', 'operator', 'partner', 'system')
+  @Get('cancel-reasons')
+  async reasons(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
+    const id = who.kind === 'driver' ? await this.drivers.serviceOf(who.id) : int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return this.drivers.cancelReasons(id);
+  }
+
   @Roles('operator', 'system')
   @Get('clients/card')
   card(@Query('phone') phone: string) {

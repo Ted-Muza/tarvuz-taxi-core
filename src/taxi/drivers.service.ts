@@ -68,6 +68,35 @@ export class DriversService {
     }));
   }
 
+  /**
+   * Оборот водителя за календарный месяц и с начала года: сумма выполненных поездок и комиссия службы.
+   * Нужен водителю для его налога с оборота, службе для учёта своей выручки (комиссии).
+   */
+  async turnover(driverId: number, month: string) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new BadRequestException('месяц в виде ГГГГ-ММ');
+    const from = `${month}-01`;
+    const q = (where: string) =>
+      this.db.query(
+        `SELECT count(*) AS rides, COALESCE(sum(o.total), 0) AS total,
+                COALESCE((SELECT -sum(l.amount) FROM driver_ledger l JOIN orders x ON x.id = l.order_id
+                          WHERE l.driver_id = $1 AND l.kind = 'commission' AND ${where.replace(/o\./g, 'x.')}), 0) AS commission
+         FROM orders o WHERE o.driver_id = $1 AND o.state = 'done' AND ${where}`,
+        [driverId, from],
+      );
+    const tz = `AT TIME ZONE 'Asia/Tashkent'`;
+    const m = (await q(`date_trunc('month', o.finished_at ${tz}) = $2::date`)).rows[0];
+    const y = (await q(`date_trunc('year', o.finished_at ${tz}) = date_trunc('year', $2::date) AND o.finished_at ${tz} < ($2::date + interval '1 month')`)).rows[0];
+    const n = (r: any) => ({ rides: Number(r.rides), total: Number(r.total), commission: Number(r.commission) });
+    return { driverId, month, monthTotals: n(m), yearToDate: n(y) };
+  }
+
+  async cancelReasons(serviceId: number) {
+    const rows = (await this.db.query('SELECT actor, text FROM cancel_reasons WHERE service_id=$1 AND active ORDER BY id', [serviceId])).rows;
+    const out: Record<string, string[]> = { client: [], driver: [], operator: [] };
+    for (const r of rows) out[r.actor].push(r.text);
+    return out;
+  }
+
   async ledger(driverId: number, limit = 50) {
     const rows = (await this.db.query('SELECT at, amount, kind, order_id, note FROM driver_ledger WHERE driver_id=$1 ORDER BY id DESC LIMIT $2', [driverId, Math.min(limit, 200)])).rows;
     return rows.map((r) => ({ at: r.at, amount: Number(r.amount), kind: r.kind, orderId: r.order_id == null ? null : Number(r.order_id), note: r.note }));

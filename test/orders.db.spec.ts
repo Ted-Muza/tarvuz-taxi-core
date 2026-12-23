@@ -270,6 +270,23 @@ describeDb('заказы на базе данных', () => {
     expect((await orders.accept(o.id, near)).state).toBe(State.ASSIGNED);
   });
 
+  it('оборот водителя за месяц: сумма поездок и комиссия службы; готовые причины отмены на месте', async () => {
+    for (let i = 0; i < 2; i++) {
+      const o = await order();
+      await at(o.id, DAY);
+      await drive(o.id, near, 3);
+    }
+    const month = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 7);
+    const t = await drivers.turnover(near, month);
+    expect(t.monthTotals).toEqual({ rides: 2, total: 29000, commission: 2900 });
+    expect(t.yearToDate.total).toBe(29000);
+    expect((await drivers.turnover(near, '2020-01')).monthTotals).toEqual({ rides: 0, total: 0, commission: 0 });
+    const r = await drivers.cancelReasons(serviceId);
+    expect(r.client).toContain('Долго ждать');
+    expect(r.driver).toContain('Клиент не выходит');
+    expect(r.operator).toContain('Нет машин');
+  });
+
   it('подмена GPS помечает заказ на проверку', async () => {
     const o = await order();
     await orders.accept(o.id, near);

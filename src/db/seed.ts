@@ -28,18 +28,36 @@ export async function seed(db: Db): Promise<{ serviceId: number; groupId: number
       [service, tariff, rule],
     )
   ).rows[0].id as number;
-  const attributes: [string, number, number][] = [
-    ['Клиент с багажом', 2000, 0],
-    ['Оплата картой', 500, 0],
-    ['Доставка', 3000, 0],
-    ['5 KISHI', 0, 25],
+  // название, сумма, процент, обязателен ли атрибут у водителя. Цены меняются в админке; 0 значит «цена ещё не задана».
+  const attributes: [string, number, number, boolean][] = [
+    // доплаты: заказ получит любой водитель
+    ['Клиент с багажом', 2000, 0, false],
+    ['Доставка', 3000, 0, false],
+    ['Оплата картой', 500, 0, false],
+    ['Встреча с табличкой', 0, 0, false],
+    ['Помощь донести', 0, 0, false],
+    // требования: заказ получит только водитель, у которого отмечен этот атрибут
+    ['5 KISHI', 0, 25, true],
+    ['Верхний багажник', 0, 0, true],
+    ['Большой багажник', 0, 0, true],
+    ['Детское кресло', 0, 0, true],
+    ['Перевозка животных', 0, 0, true],
+    ['Кондиционер', 2500, 0, true],
   ];
-  for (const [name, amount, percent] of attributes) {
+  for (const [name, amount, percent, requires] of attributes) {
     await db.query(
-      `INSERT INTO attributes (service_id, name, amount, percent) VALUES ($1,$2,$3,$4)
-       ON CONFLICT (service_id, name) DO UPDATE SET amount = EXCLUDED.amount, percent = EXCLUDED.percent`,
-      [service, name, amount, percent],
+      `INSERT INTO attributes (service_id, name, amount, percent, requires_driver) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (service_id, name) DO NOTHING`, // повторный запуск не затирает цены, изменённые в админке
+      [service, name, amount, percent, requires],
     );
+  }
+  const reasons: Record<string, string[]> = {
+    client: ['Передумал', 'Долго ждать', 'Нашёл другую машину', 'Ошибся адресом', 'Дорого'],
+    driver: ['Далеко', 'Поломка', 'Клиент не выходит', 'Не тот адрес'],
+    operator: ['Нет машин', 'Повторный заказ', 'Тест'],
+  };
+  for (const [actor, list] of Object.entries(reasons)) {
+    for (const text of list) await db.query('INSERT INTO cancel_reasons (service_id, actor, text) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [service, actor, text]);
   }
   return { serviceId: service, groupId: group };
 }
