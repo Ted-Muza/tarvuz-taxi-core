@@ -2,3 +2,5 @@
 # Копия шифруется для всех строк сразу: подойдёт любой из ключей. Строки age1... и ssh-ed25519 ... поддерживаются.
 # ключ помощника (хранится у Claude)
 age1pdm7584g2del4974fdngezd5wr4gvrrzkk9394nhlvazha39qsps4pw7qt
+# ключ владельца (закрытая часть tarvuz_backup у владельца, вне сервера)
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPKurqG53OTvPxpns+yuvZcPcXIndBHsR8OEqhbKjzAY tarvuz-backup
