@@ -29,8 +29,24 @@ services:
       API_KEY: ${API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
-      # только этот компьютер; телефоны подключаются через закрытый туннель, а не напрямую
+      # только сам сервер (для проверок); снаружи служба доступна через caddy по https
       - "127.0.0.1:3100:3100"
+
+  # Защищённый вход: порты 80 и 443 наружу, дальше запросы идут в api внутри закрытой сети Docker.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      DOMAIN: ${DOMAIN:-test.tarvuztaxi.uz}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - caddydata:/data
+      - caddyconfig:/config
 
   # Резервная копия базы каждые 6 часов в папку ./backups рядом с этим файлом (scripts/backup-loop.sh).
   # Копия без таблиц не сохраняется; копии старше 14 дней удаляются, только когда есть три свежих.
@@ -55,3 +71,5 @@ services:
 
 volumes:
   dbdata:
+  caddydata:
+  caddyconfig:

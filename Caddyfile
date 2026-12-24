@@ -1,0 +1,16 @@
+# Защищённый вход (https) к серверу такси. Сертификат Caddy получает и продлевает сам.
+# Адрес берётся из DOMAIN в .env; пока записи домена на этот сервер нет, получить сертификат нельзя.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 5MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# каналы мгновенных сообщений (Socket.IO) проходят через тот же прокси
+	reverse_proxy api:3100
+}
