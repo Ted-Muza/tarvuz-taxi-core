@@ -76,6 +76,25 @@ export class TaxiController {
     return this.orders.byDate(id, String(date ?? ''));
   }
 
+  /** Оператор правит заказ: куда ехать, комментарий, «звонить на», пассажир. */
+  @Roles('operator')
+  @Post('orders/:id/edit')
+  async edit(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { destination?: { text?: string; lat?: number; lon?: number } | null; comment?: string; contactPhone?: string; passenger?: string }) {
+    await this.own(who, id);
+    const cur = await this.orders.get(id);
+    if (['done', 'cancelled', 'no_show'].includes(cur.state)) throw new BadRequestException('заказ уже закрыт');
+    let routeKm: number | undefined;
+    let routeLine: [number, number][] | undefined;
+    const d = b?.destination;
+    if (d && cur.pickup.lat != null && cur.pickup.lon != null && Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lon))) {
+      const r = await this.routing.route({ lat: cur.pickup.lat, lon: cur.pickup.lon }, { lat: Number(d.lat), lon: Number(d.lon) });
+      if (!r.approx) { routeKm = r.km; routeLine = r.line; }
+    }
+    const o = await this.orders.edit(id, { ...b, routeKm, routeLine });
+    await this.audit.log(who, 'order_edit', 'order', id, { destination: b?.destination?.text, comment: b?.comment });
+    return o;
+  }
+
   /** Оператор проверил заказ, отмеченный на проверку. */
   @Roles('operator')
   @Post('orders/:id/review-done')

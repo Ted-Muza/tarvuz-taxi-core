@@ -77,10 +77,11 @@ export class AdminController {
       const bad = attrs.filter((a) => !known.includes(a));
       if (bad.length) throw new BadRequestException(`неизвестные атрибуты: ${bad.join(', ')}`);
     }
-    const car = [str(b.carBrand), str(b.carModel), str(b.carColor), str(b.carPlate)].filter(Boolean).join(' ') || null;
+    const plate = str(b.carPlate, 20)?.toUpperCase() ?? null;
+    const car = [str(b.carBrand), str(b.carModel), str(b.carColor), plate].filter(Boolean).join(' ') || null;
     return {
       callsign: str(b.callsign, 20), priority: Number.isInteger(Number(b.priority)) ? Number(b.priority) : 0, licence_no: str(b.licenceNo, 40), licence_until: date(b.licenceUntil, 'права до'),
-      car_brand: str(b.carBrand, 40), car_model: str(b.carModel, 40), car_color: str(b.carColor, 40), car_plate: str(b.carPlate, 20)?.toUpperCase() ?? null, car_year: year,
+      car_brand: str(b.carBrand, 40), car_model: str(b.carModel, 40), car_color: str(b.carColor, 40), car_plate: plate, car_year: year,
       tech_passport: str(b.techPassport, 40), insurance_until: date(b.insuranceUntil, 'страховка до'), taxi_licence_no: str(b.taxiLicenceNo, 40), taxi_licence_until: date(b.taxiLicenceUntil, 'лицензия до'),
       note: str(b.note, 500), attributes: attrs, car,
     };

@@ -553,4 +553,19 @@ describeDb('заказы на базе данных', () => {
       await db.query('UPDATE tariffs SET params=$2 WHERE id=$1', [t.id, JSON.stringify(t.params)]);
     }
   });
+  it('оператор правит заказ: новое «куда» пересчитывает сумму, после закрытия править нельзя', async () => {
+    const o = await order();
+    await at(o.id, DAY);
+    const far2 = await orders.edit(o.id, { destination: { text: 'Вокзал', lat: A.lat + 0.05, lon: A.lon }, comment: 'у входа', passenger: 'Мама' });
+    expect(far2.destination).toMatchObject({ text: 'Вокзал' });
+    expect(far2.comment).toBe('у входа');
+    expect(far2.passenger).toBe('Мама');
+    expect(far2.estimate!).toBeGreaterThan(o.estimate!);
+    const none = await orders.edit(o.id, { destination: null });
+    expect(none.destination).toBeNull();
+    expect(none.estimate).toBeNull();
+    expect(none.comment).toBe('у входа'); // то, что не прислали, не меняется
+    await drive(o.id, near, 1);
+    await expect(orders.edit(o.id, { comment: 'поздно' })).rejects.toThrow('уже закрыт');
+  });
 });

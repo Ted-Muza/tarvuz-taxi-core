@@ -1,4 +1,5 @@
 // Операторская: карточка клиента, новый заказ, заказы в работе, карта, свободные водители.
+let ed = null; // правка открытого заказа: { id, to, comment, contact, pass, pt }
 let reasons = { operator: [] }, orders = [], drivers = [], openId = null, filter = 'live', A = null, B = null, pick = null, timer = null, groupId = null, attrs = new Set(), lastPts = [], map, layer, routeLine = null, seenIds = null;
 
 initLogin(['admin', 'operator'], async () => {
@@ -7,6 +8,7 @@ initLogin(['admin', 'operator'], async () => {
   $('toAdmin').style.display = me.role === 'operator' ? 'none' : '';
   if (!map) {
     map = makeMap('map', async (p) => {
+      if (pick === 'E' && ed) { pick = null; ed.pt = p; if (!ed.to.trim()) { const r = await api(`geo/reverse?lat=${p.lat}&lon=${p.lon}`).catch(() => null); if (r?.text) ed.to = r.text; } renderOrders(); draw(); return; }
       const w = pick || (!A ? 'A' : 'B'); if (w === 'A') A = p; else B = p; pick = null; pts();
       // адрес не набран: подписываем точку тем, что там находится по своим геоданным
       const inp = $(w === 'A' ? 'n-from' : 'n-to');
@@ -55,6 +57,17 @@ function renderOrders() {
   document.querySelectorAll('#orders tr.row').forEach((trEl) => trEl.addEventListener('click', () => { const id = Number(trEl.dataset.id); openId = openId === id ? null : id; renderOrders(); draw(); const o = orders.find((x) => x.id === id); if (openId && map && o?.pickup.lat != null) map.panTo([o.pickup.lat, o.pickup.lon]); if (openId) refresh(); }));
   document.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.cancel; if (await act(() => api(`orders/${id}/cancel`, 'POST', { reason: $('cr-' + id).value }), tr('Заказ отменён', 'Buyurtma bekor qilindi'))) { document.activeElement.blur(); refresh(); } }));
   document.querySelectorAll('[data-assign]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.assign, driverId = Number($('as-' + id).value); if (!driverId) return toast(tr('Выберите водителя', 'Haydovchini tanlang'), true); if (await act(() => api(`orders/${id}/assign`, 'POST', { driverId }), tr('Водитель назначен', 'Haydovchi tayinlandi'))) { document.activeElement.blur(); refresh(); } }));
+  document.querySelectorAll('[data-ed]').forEach((b) => b.addEventListener('click', () => { const o = orders.find((x) => x.id === Number(b.dataset.ed)); ed = { id: o.id, to: o.destination?.text || '', comment: o.comment || '', contact: o.contactPhone || '', pass: o.passenger || '', pt: null }; renderOrders(); }));
+  if (ed) {
+    for (const [id, k] of [['ed-to', 'to'], ['ed-comment', 'comment'], ['ed-contact', 'contact'], ['ed-pass', 'pass']]) $(id)?.addEventListener('input', (e) => { ed[k] = e.target.value; if (k === 'to') ed.pt = null; });
+    $('ed-pick')?.addEventListener('click', () => { pick = 'E'; toast(tr('Нажмите на карте новое место назначения', 'Xaritada yangi boradigan joyni bosing')); });
+    $('ed-x')?.addEventListener('click', () => { ed = null; renderOrders(); });
+    $('ed-save')?.addEventListener('click', async () => {
+      const o = orders.find((x) => x.id === ed.id); const same = o && (o.destination?.text || '') === ed.to.trim() && !ed.pt;
+      const destination = !ed.to.trim() ? null : { text: ed.to.trim(), ...(ed.pt || (same && o.destination?.lat != null ? { lat: o.destination.lat, lon: o.destination.lon } : {})) };
+      if (await act(() => api(`orders/${ed.id}/edit`, 'POST', { destination, comment: ed.comment, contactPhone: ed.contact, passenger: ed.pass }), tr('Заказ изменён, водитель видит правку', 'Buyurtma o‘zgartirildi, haydovchi ko‘radi'))) { ed = null; document.activeElement.blur(); refresh(); }
+    });
+  }
   document.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => { if (await act(() => api(`orders/${b.dataset.rev}/review-done`, 'POST', {}), tr('Отметка снята', 'Belgi olindi'))) { document.activeElement.blur(); refresh(); } }));
   document.querySelectorAll('[data-repeat]').forEach((b) => b.addEventListener('click', () => { const o = orders.find((x) => x.id === Number(b.dataset.repeat)); if (!o) return; $('n-phone').value = o.client.phone; $('n-name').value = o.client.name || ''; $('n-from').value = o.pickup.text; $('n-to').value = o.destination?.text || ''; A = o.pickup.lat != null ? { lat: o.pickup.lat, lon: o.pickup.lon } : null; B = o.destination?.lat != null ? { lat: o.destination.lat, lon: o.destination.lon } : null; pts(); loadCard(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
 }
@@ -70,7 +83,7 @@ function detail(o) {
     ${o.cancelReason ? `${tr('Причина отмены', 'Bekor qilish sababi')}: ${esc(o.cancelReason)}<br>` : ''}${o.reviewReasons?.length ? `<span style="color:var(--redd)">${tr('Проверить', 'Tekshirish')}: ${esc(o.reviewReasons.join(', '))}</span><br>` : ''}
     <span class="mute">${ev}</span>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">${live ? `<select id="as-${o.id}" style="flex:1 1 180px"><option value="">${tr('Назначить вручную…', 'Qo‘lda tayinlash…')}</option>${free.map((d) => `<option value="${d.id}">${esc(d.callsign || '')} · ${esc(d.name)}${o.pickup.lat != null && d.lat != null ? ' · ' + kmTxt(distM(d, o.pickup)) : ''}</option>`).join('')}</select><button class="btn sm" data-assign="${o.id}">${tr('Назначить', 'Tayinlash')}</button>
-      <select id="cr-${o.id}" style="flex:1 1 180px">${(reasons.operator.length ? reasons.operator : ['Клиент отказался']).map((r) => `<option>${esc(r)}</option>`).join('')}</select><button class="btn red sm" data-cancel="${o.id}">${tr('Отменить заказ', 'Bekor qilish')}</button>` : `<button class="btn line sm" data-repeat="${o.id}">${tr('Повторить заказ', 'Buyurtmani takrorlash')}</button>`}${o.needsReview ? ` <button class="btn sm" data-rev="${o.id}">${tr('Проверено', 'Tekshirildi')}</button>` : ''}</div></td></tr>`;
+      <select id="cr-${o.id}" style="flex:1 1 180px">${(reasons.operator.length ? reasons.operator : ['Клиент отказался']).map((r) => `<option>${esc(r)}</option>`).join('')}</select><button class="btn red sm" data-cancel="${o.id}">${tr('Отменить заказ', 'Bekor qilish')}</button>${ed?.id === o.id ? `<div style="flex:1 1 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;background:#fff;border:2px solid var(--g);border-radius:10px;padding:10px"><label class="f" style="grid-column:1/3">${tr('Куда', 'Qayerga')} ${ed.pt ? `<b style="color:var(--g)">· ${tr('новая точка стоит', 'yangi nuqta qo‘yildi')}</b>` : ''}<div style="display:flex;gap:8px"><input id="ed-to" value="${esc(ed.to)}"><button class="btn line sm" id="ed-pick" style="white-space:nowrap">${tr('Точка на карте', 'Xaritada nuqta')}</button></div></label><label class="f">${tr('Звонить на', 'Qo‘ng‘iroq')}<input id="ed-contact" value="${esc(ed.contact)}"></label><label class="f">${tr('Пассажир', 'Yo‘lovchi')}<input id="ed-pass" value="${esc(ed.pass)}"></label><label class="f" style="grid-column:1/3">${tr('Комментарий водителю', 'Haydovchiga izoh')}<input id="ed-comment" value="${esc(ed.comment)}"></label><div style="grid-column:1/3;display:flex;gap:8px"><button class="btn sm" id="ed-save">${tr('Сохранить правку', 'Saqlash')}</button><button class="btn line sm" id="ed-x">${tr('Отмена', 'Bekor')}</button></div></div>` : `<button class="btn line sm" data-ed="${o.id}">${tr('Изменить заказ', 'Buyurtmani o‘zgartirish')}</button>`}` : `<button class="btn line sm" data-repeat="${o.id}">${tr('Повторить заказ', 'Buyurtmani takrorlash')}</button>`}${o.needsReview ? ` <button class="btn sm" data-rev="${o.id}">${tr('Проверено', 'Tekshirildi')}</button>` : ''}</div></td></tr>`;
 }
 
 // ---------- свободные водители и карта ----------
@@ -86,6 +99,7 @@ function draw() {
   orders.filter((o) => !FIN.includes(o.state) && o.pickup.lat != null && o.id !== openId).forEach((o) => L.marker([o.pickup.lat, o.pickup.lon], { icon: mkIcon('ord') }).bindTooltip('№' + o.id + ' ' + o.pickup.text).addTo(layer));
   const o = orders.find((x) => x.id === openId);
   if (o?.pickup.lat != null) { L.marker([o.pickup.lat, o.pickup.lon], { icon: mkIcon('a') }).bindTooltip('№' + o.id).addTo(layer); if (o.destination?.lat != null) { L.marker([o.destination.lat, o.destination.lon], { icon: mkIcon('b') }).addTo(layer); L.polyline([[o.pickup.lat, o.pickup.lon], [o.destination.lat, o.destination.lon]], { color: '#0F4D2E', weight: 3, dashArray: '8 6' }).addTo(layer); } }
+  if (ed?.pt) L.marker([ed.pt.lat, ed.pt.lon], { icon: mkIcon('b') }).bindTooltip(tr('новое «куда»', 'yangi manzil'), { permanent: true, direction: 'top' }).addTo(layer);
   if (A) L.marker([A.lat, A.lon], { icon: mkIcon('a') }).bindTooltip('A', { permanent: true, direction: 'top' }).addTo(layer);
   if (B) L.marker([B.lat, B.lon], { icon: mkIcon('b') }).bindTooltip('B', { permanent: true, direction: 'top' }).addTo(layer);
   if (routeLine && A && B) L.polyline(routeLine, { color: '#0F4D2E', weight: 5, opacity: 0.8 }).addTo(layer);

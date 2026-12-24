@@ -210,4 +210,54 @@ describeDb('вход по ролям и мгновенные сообщения'
     tok.nobody = 'garbage';
     await expect(connect('nobody')).rejects.toThrow();
   });
+  it('управление: полная карточка водителя, атрибуты, группы и правила, настройки, свои адреса, заказ с бордюра', async () => {
+    const adm = as('admin');
+    // оператор не заводит водителей и не меняет правила
+    await http.post('/api/v1/drivers-full').set(as('oper')).send({}).expect(403);
+    await http.post('/api/v1/groups-full').set(as('oper')).send({}).expect(403);
+    // атрибут-требование и водитель с полной карточкой: даты возвращаются теми же, что ввели
+    await http.post('/api/v1/attributes-all').set(adm).send({ serviceId, name: 'Некурящий салон', nameUz: 'Chekilmaydigan salon', amount: 1500, requiresDriver: true }).expect(201);
+    const card = {
+      serviceId, groupId, fullName: 'Каримов Алишер', phone: '+998 90 000 04 77', password: 'пароль-водителя-77', callsign: '77', licenceNo: 'AF1234567', licenceUntil: '2027-01-10',
+      taxiLicenceNo: 'L-778', taxiLicenceUntil: '2026-12-30', carBrand: 'Chevrolet', carModel: 'Cobalt', carColor: 'Белый', carPlate: '01 a 123 aa', carYear: 2022,
+      techPassport: 'AAF0012345', insuranceUntil: '2027-03-01', attributes: ['Некурящий салон'],
+    };
+    const id = (await http.post('/api/v1/drivers-full').set(adm).send(card).expect(201)).body.id;
+    await http.post('/api/v1/drivers-full').set(adm).send({ ...card, attributes: ['Нет такого'] , phone: '+998900000478' }).expect(400);
+    let d = (await http.get(`/api/v1/drivers-full?serviceId=${serviceId}`).set(adm).expect(200)).body.find((x: any) => x.id === id);
+    expect(d).toMatchObject({ licenceUntil: '2027-01-10', taxiLicenceUntil: '2026-12-30', insuranceUntil: '2027-03-01', carPlate: '01 A 123 AA', carColor: 'Белый', attributes: ['Некурящий салон'], car: 'Chevrolet Cobalt Белый 01 A 123 AA' });
+    await http.post(`/api/v1/drivers-full/${id}`).set(adm).send({ ...card, carColor: 'Серый', password: undefined, active: true }).expect(201);
+    d = (await http.get(`/api/v1/drivers-full?serviceId=${serviceId}`).set(adm).expect(200)).body.find((x: any) => x.id === id);
+    expect(d.carColor).toBe('Серый');
+    // группа: комиссия и правила раздачи; недопустимое значение отклоняется
+    const g = (await http.get(`/api/v1/groups-full?serviceId=${serviceId}`).set(adm).expect(200)).body[0];
+    await http.post('/api/v1/groups-full').set(adm).send({ id: g.id, serviceId, name: g.name, tariffId: g.tariffId, percent: 10, fixed: 0, dispatch: { radius_m: 5 } }).expect(400);
+    await http.post('/api/v1/groups-full').set(adm).send({ id: g.id, serviceId, name: g.name, tariffId: g.tariffId, percent: 10, fixed: 0, dispatch: { radius_m: 700, offer_timeout_s: 20 } }).expect(201);
+    expect((await http.get(`/api/v1/groups-full?serviceId=${serviceId}`).set(adm).expect(200)).body[0].dispatch).toMatchObject({ radius_m: 700, offer_timeout_s: 20, max_offers: 3 });
+    // настройки службы и причины отмены
+    await http.post('/api/v1/service-settings').set(adm).send({ serviceId, enforceLicence: false, taxPercent: 0, center: { lat: 40.81, lon: 69.2 } }).expect(201);
+    expect((await http.get(`/api/v1/service-settings?serviceId=${serviceId}`).set(as('oper')).expect(200)).body.center).toEqual({ lat: 40.81, lon: 69.2 });
+    await http.post('/api/v1/cancel-reasons-all').set(adm).send({ serviceId, actor: 'driver', text: 'Пробка' }).expect(201);
+    // свой справочник адресов: оператор ставит точку, адрес находится по первым буквам и по точке
+    await http.post('/api/v1/places').set(as('oper')).send({ serviceId, name: 'Шердор чойхона', lat: 40.805, lon: 69.205 }).expect(201);
+    const found = (await http.get(`/api/v1/places?serviceId=${serviceId}&q=${encodeURIComponent('шерд')}`).set(as('oper')).expect(200)).body;
+    expect(found[0]).toMatchObject({ name: 'Шердор чойхона', lat: 40.805, source: 'own' });
+    expect((await http.get('/api/v1/geo/reverse?lat=40.8051&lon=69.2051').set(as('oper')).expect(200)).body.text).toBe('Шердор чойхона');
+    // водитель: тариф приходит с сервера; заказ с бордюра создаёт только он сам
+    const t = (await http.post('/api/v1/auth/driver/login').send({ phone: '+998900000477', password: 'пароль-водителя-77' }).expect(201)).body.token;
+    const drv = { Authorization: `Bearer ${t}` };
+    const me = (await http.get('/api/v1/drivers/me').set(drv).expect(200)).body;
+    expect(me.tariff.city.boarding).toBe(5000);
+    expect(me.today).toEqual({ orders: 0, total: 0 });
+    await http.post('/api/v1/orders/street').set(as('oper')).send({}).expect(403);
+    await http.post('/api/v1/orders/street').set(drv).send({ lat: 40.8, lon: 69.2 }).expect(409); // не на линии
+    await http.post(`/api/v1/drivers/${id}/position`).set(drv).send({ lat: 40.8, lon: 69.2 }).expect(201);
+    await http.post(`/api/v1/drivers/${id}/online`).set(drv).send({ online: true }).expect(201);
+    const st = (await http.post('/api/v1/orders/street').set(drv).send({ lat: 40.8, lon: 69.2 }).expect(201)).body;
+    expect(st).toMatchObject({ state: 'in_trip', source: 'street' });
+    expect((await http.get('/api/v1/drivers/me').set(drv).expect(200)).body.order.id).toBe(st.id);
+    const day = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+    expect((await http.get(`/api/v1/orders-by-date?serviceId=${serviceId}&date=${day}`).set(as('oper')).expect(200)).body.some((o: any) => o.id === st.id)).toBe(true);
+    await http.post(`/api/v1/orders/${st.id}/cancel`).set(as('oper')).send({ reason: 'Тест' }).expect(201);
+  });
 });

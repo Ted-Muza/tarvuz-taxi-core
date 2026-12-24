@@ -431,6 +431,33 @@ export class OrdersService {
     return due.length;
   }
 
+  /**
+   * Оператор правит заказ, пока поездка не закончена: куда ехать, комментарий, «звонить на», пассажир.
+   * Примерная сумма пересчитывается, водитель видит правку сразу. Адрес подачи и доплаты так не меняются: для этого заказ отменяют и создают заново.
+   */
+  edit(orderId: number, b: { destination?: { text?: string; lat?: number; lon?: number } | null; comment?: string; contactPhone?: string; passenger?: string; routeKm?: number; routeLine?: [number, number][] }) {
+    return this.act(orderId, async (db, o) => {
+      if ([State.DONE, State.CANCELLED, State.NO_SHOW].includes(o.state)) throw new ConflictException('заказ уже закрыт');
+      const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null;
+      const num = (v: unknown, max: number) => (v != null && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= max ? Number(v) : null);
+      let dest = { text: o.dest_text as string | null, lat: o.dest_lat as number | null, lon: o.dest_lon as number | null };
+      if (b.destination !== undefined) dest = b.destination && text(b.destination.text, 200) ? { text: text(b.destination.text, 200), lat: num(b.destination.lat, 90), lon: num(b.destination.lon, 180) } : { text: null, lat: null, lon: null };
+      let estimate = o.estimate as number | null;
+      if (b.destination !== undefined) {
+        estimate = null;
+        if (o.pickup_lat != null && o.pickup_lon != null && dest.lat != null && dest.lon != null) {
+          const tariff = await this.tariff(db, o.tariff_id);
+          const trip = estimateTrip(tariff, { lat: o.pickup_lat, lon: o.pickup_lon }, { lat: dest.lat, lon: dest.lon }, b.routeKm, b.routeLine);
+          estimate = calculate(tariff, trip, [...activeTimeSurcharges(tariff, new Date(o.pickup_at ?? o.created_at)), ...(o.surcharges as Surcharge[])]).total;
+        }
+      }
+      await db.query('UPDATE orders SET dest_text=$2, dest_lat=$3, dest_lon=$4, comment=$5, contact_phone=$6, passenger=$7, estimate=$8 WHERE id=$1', [
+        orderId, dest.text, dest.lat, dest.lon, b.comment === undefined ? o.comment : text(b.comment, 500),
+        b.contactPhone === undefined ? o.contact_phone : b.contactPhone ? normPhone(b.contactPhone) : null, b.passenger === undefined ? o.passenger : text(b.passenger, 80), estimate,
+      ]);
+    });
+  }
+
   /** Оператор посмотрел заказ, отмеченный на проверку, и снял отметку. Сумма заказа не меняется. */
   async reviewDone(orderId: number) {
     await this.db.query('UPDATE orders SET needs_review=false WHERE id=$1', [orderId]);
