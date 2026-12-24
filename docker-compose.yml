@@ -32,7 +32,8 @@ services:
       # только этот компьютер; телефоны подключаются через закрытый туннель, а не напрямую
       - "127.0.0.1:3100:3100"
 
-  # Резервная копия базы раз в сутки в папку ./backups рядом с этим файлом; копии старше 14 дней удаляются.
+  # Резервная копия базы каждые 6 часов в папку ./backups рядом с этим файлом (scripts/backup-loop.sh).
+  # Копия без таблиц не сохраняется; копии старше 14 дней удаляются, только когда есть три свежих.
   # Это только первый слой: такая копия лежит рядом с базой и при взломе сервера пропадёт вместе с ней.
   # Основная защита: копию забирает отдельная машина, см. scripts/backup-pull.sh и docs/INCIDENT.md.
   backup:
@@ -42,18 +43,15 @@ services:
       db:
         condition: service_healthy
     environment:
+      PGHOST: db
+      PGUSER: tarvuz
+      PGDATABASE: tarvuz_taxi
       PGPASSWORD: ${DB_PASSWORD}
+      BACKUP_EVERY_SECONDS: ${BACKUP_EVERY_SECONDS:-21600}
     volumes:
       - ./backups:/backups:z
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        while true; do
-          f=/backups/tarvuz_taxi_$$(date +%Y-%m-%d_%H%M).sql.gz
-          if pg_dump -h db -U tarvuz tarvuz_taxi | gzip > "$$f.tmp" && [ -s "$$f.tmp" ]; then mv "$$f.tmp" "$$f"; echo "копия готова: $$f"; else rm -f "$$f.tmp"; echo "копия НЕ получилась"; fi
-          find /backups -name '*.sql.gz' -mtime +14 -delete
-          sleep 86400
-        done
+      - ./scripts:/scripts:ro,z
+    entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
 
 volumes:
   dbdata:
