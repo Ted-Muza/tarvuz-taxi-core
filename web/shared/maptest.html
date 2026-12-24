@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tarvuz · проверка карты</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><link rel="stylesheet" href="/shared/style.css"></head>
+<body style="padding:16px"><div class="h">Проверка карты: Бука</div><div class="mute" id="st" style="margin:6px 0 10px">загрузка…</div><div id="map" class="map" style="height:70vh"></div><div id="toast"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js"></script><script src="/shared/common.js"></script>
+<script>
+// Страница без входа и без данных: показывает только карту и говорит, откуда она загрузилась.
+cat = { map: { pmtiles: 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: [40.8087, 69.1988] } };
+const only = new URLSearchParams(location.search).get('base'); if (only === 'server') cat.map.pmtiles = null;
+const m = makeMap('map');
+setTimeout(() => { document.getElementById('st').textContent = 'Источник карты: ' + ({ 'own-file': 'свой файл карты (хранилище)', 'own-server': 'плитки со своего сервера', osm: 'OpenStreetMap (своя не загрузилась)' }[m && m.baseName] || 'не определён'); }, 4000);
+</script></body></html>
