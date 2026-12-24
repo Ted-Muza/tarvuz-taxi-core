@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { activeTimeSurcharges, calculate, haversineM, tariffFromJson } from '../core';
+import { AuditService } from '../taxi/audit.service';
 import { Roles, Who } from '../auth/auth.guard';
 import { AuthService, Principal } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
@@ -13,6 +15,7 @@ export class PanelController {
     private readonly auth: AuthService,
     private readonly orders: OrdersService,
     private readonly drivers: DriversService,
+    private readonly audit: AuditService,
   ) {}
 
   private service(who: Principal, q?: string | number): number {
@@ -31,6 +34,61 @@ export class PanelController {
     const groups = (await this.db.query('SELECT g.id, g.name, g.kind, t.code AS tariff, t.name AS tariff_name FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.service_id=$1 ORDER BY g.id', [id])).rows;
     const attributes = (await this.db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 ORDER BY name', [id])).rows.map((a) => ({ name: a.name, amount: Number(a.amount), percent: Number(a.percent) }));
     return { serviceId: id, services, groups, attributes };
+  }
+
+  /** Примерная стоимость до создания заказа: по прямой между точками с поправкой на дороги, по тарифу группы и выбранным доплатам. */
+  @Roles('operator', 'partner')
+  @Post('orders-estimate')
+  async estimate(@Who() who: Principal, @Body() b: { serviceId?: number; groupId: number; pickup: { lat: number; lon: number }; destination: { lat: number; lon: number }; attributes?: string[] }) {
+    const serviceId = this.service(who, b?.serviceId);
+    const g = (await this.db.query('SELECT t.params FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.id=$1 AND g.service_id=$2', [Number(b?.groupId), serviceId])).rows[0];
+    if (!g) throw new BadRequestException('группа не найдена');
+    const nums = [b?.pickup?.lat, b?.pickup?.lon, b?.destination?.lat, b?.destination?.lon].map(Number);
+    if (nums.some((n) => !Number.isFinite(n))) throw new BadRequestException('нужны координаты обеих точек');
+    const attrs = (await this.db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, b.attributes ?? []])).rows.map((a) => ({ name: a.name, amount: Number(a.amount), percent: Number(a.percent) }));
+    const tariff = tariffFromJson(g.params);
+    const km = (haversineM(nums[0], nums[1], nums[2], nums[3]) / 1000) * 1.3;
+    const receipt = calculate(tariff, { cityKm: km }, [...activeTimeSurcharges(tariff, new Date()), ...attrs]);
+    return { km: Math.round(km * 10) / 10, total: receipt.total, receipt };
+  }
+
+  /** Тарифы службы с параметрами: для страницы «Тарифы». */
+  @Roles('operator', 'partner')
+  @Get('tariffs-full')
+  async tariffsFull(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
+    return (await this.db.query('SELECT id, code, name, params FROM tariffs WHERE service_id=$1 AND active ORDER BY id', [this.service(who, serviceId)])).rows;
+  }
+
+  /** Проверка тарифа на примере до сохранения: сколько выйдет поездка на столько-то км с таким-то ожиданием. */
+  @Roles('operator', 'partner')
+  @Post('tariffs-check')
+  check(@Body() b: { params: any; km: number; waitMin?: number }) {
+    try {
+      return calculate(tariffFromJson(b?.params), { cityKm: Math.max(0, Number(b?.km) || 0), waitMin: Math.max(0, Number(b?.waitMin) || 0) });
+    } catch {
+      throw new BadRequestException('тариф не считается: проверьте числа');
+    }
+  }
+
+  /** Изменить параметры тарифа: только администратор. Новые заказы считаются по новым числам сразу. */
+  @Roles()
+  @Post('tariffs/:id')
+  async saveTariff(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { params: any }) {
+    const row = (await this.db.query('SELECT service_id, params FROM tariffs WHERE id=$1', [id])).rows[0];
+    if (!row) throw new BadRequestException('тариф не найден');
+    this.service(who, row.service_id);
+    const p = b?.params;
+    const money = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 10_000_000;
+    const zoneOk = (z: any) => z && money(z.min_cost) && money(z.boarding) && money(z.price_after) && Array.isArray(z.steps ?? []) && (z.steps ?? []).every((s: any) => money(s.price) && Number(s.up_to_km) > 0);
+    if (!p || !zoneOk(p.city) || !zoneOk(p.country) || ![p.free_wait_min, p.wait_price_min, p.stop_price_min].every(money) || !(Number(p.round_to) >= 1)) throw new BadRequestException('в тарифе есть неверные числа');
+    try {
+      calculate(tariffFromJson(p), { cityKm: 3, waitMin: 5 });
+    } catch {
+      throw new BadRequestException('тариф не считается: проверьте числа');
+    }
+    await this.db.query('UPDATE tariffs SET params=$2 WHERE id=$1', [id, JSON.stringify(p)]);
+    await this.audit.log(who, 'tariff_save', 'tariff', id, { before: row.params, after: p });
+    return { ok: true };
   }
 
   /** Последние заказы службы, в том числе завершённые. */

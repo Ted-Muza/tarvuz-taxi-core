@@ -44,6 +44,17 @@ export class ClientsService {
         [c.id],
       )
     ).rows.map((r) => r.text);
+    // те же адреса с последними известными координатами: оператор выбирает адрес и точка на карте ставится сама
+    const points = (
+      await this.db.query(
+        `SELECT text, (array_agg(lat ORDER BY created_at DESC) FILTER (WHERE lat IS NOT NULL))[1] AS lat,
+                (array_agg(lon ORDER BY created_at DESC) FILTER (WHERE lon IS NOT NULL))[1] AS lon
+         FROM (SELECT pickup_text AS text, pickup_lat AS lat, pickup_lon AS lon, created_at FROM orders WHERE client_id=$1
+               UNION ALL SELECT dest_text, dest_lat, dest_lon, created_at FROM orders WHERE client_id=$1 AND dest_text IS NOT NULL) a
+         GROUP BY text ORDER BY max(created_at) DESC LIMIT 3`,
+        [c.id],
+      )
+    ).rows.map((r) => ({ text: r.text as string, lat: r.lat as number | null, lon: r.lon as number | null }));
     const active = (await this.db.query(`SELECT id, state FROM orders WHERE client_id=$1 AND state NOT IN ('done','cancelled','no_show') ORDER BY created_at DESC LIMIT 1`, [c.id])).rows[0];
     return {
       known: true,
@@ -56,6 +67,7 @@ export class ClientsService {
       activeOrder: active ? { id: Number(active.id), state: active.state } : null,
       frequentRoute: frequent ? { pickup: frequent.pickup_text, destination: frequent.dest_text, times: Number(frequent.times) } : null,
       lastAddresses: addresses,
+      lastPoints: points,
       history,
     };
   }
