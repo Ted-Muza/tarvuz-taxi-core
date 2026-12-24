@@ -10,14 +10,16 @@ import { AuthService } from './auth/auth.service';
 import { DbService } from './db/db.service';
 import { Notifier } from './realtime/notifier';
 import { RealtimeGateway } from './realtime/realtime.gateway';
+import { AuditService } from './taxi/audit.service';
 import { ClientsService } from './taxi/clients.service';
+import { ReportsService } from './taxi/reports.service';
 import { DriversService } from './taxi/drivers.service';
 import { OrdersService } from './taxi/orders.service';
 
 @Module({
   controllers: [HealthController, AuthController, EstimateController, TaxiController],
   providers: [
-    TariffRegistry, DbService, Notifier, AuthService, DriversService, ClientsService, RealtimeGateway,
+    TariffRegistry, DbService, Notifier, AuthService, DriversService, ClientsService, ReportsService, AuditService, RealtimeGateway,
     { provide: OrdersService, useFactory: (db: DbService, n: Notifier) => new OrdersService(db, n), inject: [DbService, Notifier] },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],

@@ -41,7 +41,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
 
   async handleConnection(socket: Socket) {
     try {
-      const who = this.auth.verify(String(socket.handshake.auth?.token ?? ''));
+      const who = await this.auth.authenticate(String(socket.handshake.auth?.token ?? ''));
       if (who.kind === 'driver') {
         const d = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1 AND active', [who.id])).rows[0];
         if (!d) throw new Error('нет водителя');

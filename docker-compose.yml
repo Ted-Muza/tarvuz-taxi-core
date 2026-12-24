@@ -32,5 +32,27 @@ services:
       # только этот компьютер; телефоны подключаются через закрытый туннель, а не напрямую
       - "127.0.0.1:3100:3100"
 
+  # Резервная копия базы раз в сутки в папку ./backups рядом с этим файлом; копии старше 14 дней удаляются.
+  # Копию стоит дополнительно забирать на другой компьютер: диск ноутбука тоже может отказать.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/tarvuz_taxi_$$(date +%Y-%m-%d_%H%M).sql.gz
+          if pg_dump -h db -U tarvuz tarvuz_taxi | gzip > "$$f.tmp" && [ -s "$$f.tmp" ]; then mv "$$f.tmp" "$$f"; echo "копия готова: $$f"; else rm -f "$$f.tmp"; echo "копия НЕ получилась"; fi
+          find /backups -name '*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+
 volumes:
   dbdata:

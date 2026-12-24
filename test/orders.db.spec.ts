@@ -7,6 +7,7 @@ import { DbService } from '../src/db/db.service';
 import { seed } from '../src/db/seed';
 import { ClientsService } from '../src/taxi/clients.service';
 import { DriversService } from '../src/taxi/drivers.service';
+import { ReportsService } from '../src/taxi/reports.service';
 import { OrdersService } from '../src/taxi/orders.service';
 
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
@@ -16,6 +17,7 @@ describeDb('заказы на базе данных', () => {
   const orders = new OrdersService(db);
   const drivers = new DriversService(db);
   const clients = new ClientsService(db);
+  const reports = new ReportsService(db);
   const A = { text: 'Больница', lat: 40.8, lon: 69.2 };
   const B = { text: 'Ачамайли катеж', lat: 40.82, lon: 69.2 };
   const DAY = '2026-12-21T12:00:00+05:00';
@@ -26,7 +28,7 @@ describeDb('заказы на базе данных', () => {
   let far: number; // водитель в 450 м
 
   const track = (km: number): Fix[] =>
-    Array.from({ length: Math.round(km * 20) + 1 }, (_, i) => ({ t: 1_800_000_000 + i * 5, lat: A.lat + (i * 50) / 111195, lon: A.lon, accuracyM: 6 }));
+    Array.from({ length: Math.round(km * 20) + 1 }, (_, i) => ({ t: Math.floor(Date.now() / 1000) - 400 + i * 5, lat: A.lat + (i * 50) / 111195, lon: A.lon, accuracyM: 6 }));
   const addDriver = async (phone: string, metres: number, online = true) => {
     const id = (await db.query(`INSERT INTO drivers (service_id, group_id, full_name, phone, callsign, car) VALUES ($1,$2,$3,$4,$5,'Lacetti') RETURNING id`, [serviceId, groupId, `Водитель ${phone}`, phone, phone.slice(-3)])).rows[0].id as number;
     if (online) {
@@ -51,7 +53,7 @@ describeDb('заказы на базе данных', () => {
     ({ serviceId, groupId } = await seed(db));
   });
   beforeEach(async () => {
-    await db.query('UPDATE drivers SET busy_order_id = NULL; TRUNCATE order_events, tracks, driver_ledger, orders, drivers, clients RESTART IDENTITY CASCADE;');
+    await db.query('UPDATE drivers SET busy_order_id = NULL; TRUNCATE order_reviews, order_events, tracks, driver_ledger, orders, drivers, clients RESTART IDENTITY CASCADE;');
     near = await addDriver('+998900000301', 200);
     far = await addDriver('+998900000302', 450);
   });
@@ -87,12 +89,18 @@ describeDb('заказы на базе данных', () => {
     expect((await drive(o.id, near, 3)).total).toBe(15500);
   });
 
-  it('оплата картой зачисляется водителю за вычетом комиссии', async () => {
+  it('оплата картой зачисляется водителю только после подтверждения платёжной системы и только один раз', async () => {
     const o = await order();
     await at(o.id, DAY);
     const done = await drive(o.id, near, 3, { payMethod: 'card' });
-    expect(done.payMethod).toBe('card');
+    expect(done).toMatchObject({ payMethod: 'card', payStatus: 'pending' });
+    expect(Number((await driver(near)).balance)).toBe(-1450); // со слов водителя ничего не зачислено, только комиссия
+    expect((await orders.confirmPayment(o.id, 'PAY-1')).payStatus).toBe('paid');
+    await orders.confirmPayment(o.id, 'PAY-1'); // повторное уведомление
     expect(Number((await driver(near)).balance)).toBe(14500 - 1450);
+    const cash = await order({ clientPhone: '+998901112233' });
+    await drive(cash.id, cash.driver!.id, 3);
+    await expect(orders.confirmPayment(cash.id, 'PAY-2')).rejects.toThrow(/не ждёт оплаты картой/);
   });
 
   it('нет свободных водителей: заказ ждёт в эфире и уходит первому, кто вышел на линию', async () => {
@@ -278,13 +286,125 @@ describeDb('заказы на базе данных', () => {
     }
     const month = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 7);
     const t = await drivers.turnover(near, month);
-    expect(t.monthTotals).toEqual({ rides: 2, total: 29000, commission: 2900 });
+    expect(t.monthTotals).toEqual({ rides: 2, total: 29000, commission: 2900, tax: 0 });
     expect(t.yearToDate.total).toBe(29000);
-    expect((await drivers.turnover(near, '2020-01')).monthTotals).toEqual({ rides: 0, total: 0, commission: 0 });
+    expect((await drivers.turnover(near, '2020-01')).monthTotals).toEqual({ rides: 0, total: 0, commission: 0, tax: 0 });
     const r = await drivers.cancelReasons(serviceId);
     expect(r.client).toContain('Долго ждать');
     expect(r.driver).toContain('Клиент не выходит');
     expect(r.operator).toContain('Нет машин');
+  });
+
+  it('трек приходит частями и не теряется; повторы и перестановка частей не меняют сумму', async () => {
+    const o = await order();
+    await at(o.id, DAY);
+    await orders.accept(o.id, near);
+    await orders.arrived(o.id, near);
+    await expect(orders.addTrack(o.id, near, track(1))).rejects.toThrow(/только во время поездки/);
+    await orders.start(o.id, near);
+    const all = track(3);
+    await orders.addTrack(o.id, near, all.slice(30)); // вторая часть пришла раньше первой
+    await orders.addTrack(o.id, near, all.slice(0, 35)); // первая часть с повтором пяти точек
+    await expect(orders.addTrack(o.id, far, all)).rejects.toThrow(/другому водителю/);
+    const done = await orders.finish(o.id, near, { appTotal: 14500 }); // телефон разрядился: в конце точек нет
+    expect(done.total).toBe(14500);
+    expect(done).toMatchObject({ needsReview: false, reviewReasons: [], appTotal: 14500 });
+  });
+
+  it('ожидание клиента считается по времени сервера: 2 минуты бесплатно, дальше 600 сум за минуту', async () => {
+    const o = await order();
+    await at(o.id, DAY);
+    await orders.accept(o.id, near);
+    await orders.arrived(o.id, near);
+    await orders.start(o.id, near);
+    await db.query(`UPDATE orders SET arrived_at = started_at - interval '5 minutes' WHERE id=$1`, [o.id]);
+    const done = await orders.finish(o.id, near, { fixes: track(3) });
+    expect(done.total).toBe(14500 + 3 * 600);
+  });
+
+  it('заказ уходит на проверку: нет трека, сумма на телефоне другая, чужое время трека', async () => {
+    const a = await order();
+    await at(a.id, DAY);
+    await orders.accept(a.id, near);
+    await orders.arrived(a.id, near);
+    await orders.start(a.id, near);
+    const noTrack = await orders.finish(a.id, near, { appTotal: 20000 });
+    expect(noTrack.total).toBe(5000); // без трека только минимальная стоимость
+    expect(noTrack.reviewReasons).toEqual(['нет трека', 'сумма на телефоне отличается от расчёта сервера']);
+
+    const b = await order({ clientPhone: '+998901112233' });
+    const who = b.driver!.id;
+    await orders.accept(b.id, who);
+    await orders.arrived(b.id, who);
+    await orders.start(b.id, who);
+    const old = track(3).map((f) => ({ ...f, t: f.t - 86400 })); // трек вчерашней поездки
+    const replay = await orders.finish(b.id, who, { fixes: old });
+    expect(replay.needsReview).toBe(true);
+    expect(replay.reviewReasons).toContain('время трека не совпадает с поездкой');
+  });
+
+  it('повтор запроса с той же меткой не создаёт второй заказ, даже одновременный', async () => {
+    const [a, b] = await Promise.all([order({ requestId: 'call-77' }), order({ requestId: 'call-77' })]);
+    const c = await order({ requestId: 'call-77' });
+    expect(new Set([a.id, b.id, c.id]).size).toBe(1);
+    expect(a.id).toBeGreaterThanOrEqual(300000); // номера идут после номеров Такси Мастер
+    expect((await order({ requestId: 'call-78', clientPhone: '+998901112233' })).id).not.toBe(a.id);
+  });
+
+  it('налог с оборота удерживается с баланса водителя, когда включён в настройках службы', async () => {
+    await db.query(`UPDATE services SET settings = '{"tax_percent": 1}' WHERE id=$1`, [serviceId]);
+    const o = await order();
+    await at(o.id, DAY);
+    await drive(o.id, near, 3);
+    await db.query(`UPDATE services SET settings = '{}' WHERE id=$1`, [serviceId]);
+    expect(Number((await driver(near)).balance)).toBe(-1450 - 145);
+    const month = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 7);
+    expect((await drivers.turnover(near, month)).monthTotals).toEqual({ rides: 1, total: 14500, commission: 1450, tax: 145 });
+  });
+
+  it('касса: пополнение, выплата не больше баланса, штраф с пояснением; всё с именем сотрудника', async () => {
+    const staff = (await db.query(`INSERT INTO staff (login, password_hash, role, service_id, full_name) VALUES ('kassa', 'x', 'operator', $1, 'Кассир') ON CONFLICT (login) DO UPDATE SET login = EXCLUDED.login RETURNING id`, [serviceId])).rows[0].id;
+    expect((await drivers.adjustBalance(near, 'topup', 50000, undefined, staff)).balance).toBe(50000);
+    await expect(drivers.adjustBalance(near, 'payout', 60000, undefined, staff)).rejects.toThrow(/меньше, чем сумма выплаты/);
+    expect((await drivers.adjustBalance(near, 'payout', 20000, undefined, staff)).balance).toBe(30000);
+    await expect(drivers.adjustBalance(near, 'fine', 5000, ' ', staff)).rejects.toThrow(/нужно пояснение/);
+    expect((await drivers.adjustBalance(near, 'fine', 5000, 'грубость', staff)).balance).toBe(25000);
+    await expect(drivers.adjustBalance(near, 'topup', 10.5, undefined, staff)).rejects.toThrow(/целым числом/);
+    await expect(drivers.adjustBalance(near, 'topup', -5, undefined, staff)).rejects.toThrow(/положительной/);
+    const cash = await reports.cash(serviceId);
+    expect(cash.staff).toEqual([expect.objectContaining({ login: 'kassa', cashInHand: 30000 })]);
+    expect(await reports.balances(serviceId)).toMatchObject({ owedToDrivers: 25000, owedByDrivers: 0 });
+  });
+
+  it('сводка за день: заказы, оборот, комиссия отдельно от оборота, причины отмен', async () => {
+    const o = await order();
+    await drive(o.id, near, 3);
+    const c = await order({ clientPhone: '+998901112233' });
+    await orders.cancel(c.id, Actor.OPERATOR, 'Нет машин');
+    const r = await reports.daily(serviceId);
+    expect(r.orders).toMatchObject({ created: 2, byState: { done: 1, cancelled: 1 }, donePercent: 50 });
+    expect(r.money.ridesTotal).toBeGreaterThanOrEqual(14500);
+    expect(r.money.commission).toBe(Math.round(r.money.ridesTotal / 10));
+    expect(r.money.cash).toBe(r.money.ridesTotal);
+    expect(r.cancelReasons).toEqual([{ by: 'operator', reason: 'Нет машин', count: 1 }]);
+  });
+
+  it('с истёкшей лицензией на линию не выйти', async () => {
+    await drivers.setOnline(near, false);
+    await db.query(`UPDATE drivers SET licence_no = 'L-1', licence_until = current_date - 1 WHERE id=$1`, [near]);
+    await expect(drivers.setOnline(near, true)).rejects.toThrow(/срок лицензии истёк/);
+    await db.query(`UPDATE drivers SET licence_until = current_date + 30 WHERE id=$1`, [near]);
+    expect((await drivers.setOnline(near, true)).online).toBe(true);
+  });
+
+  it('отзыв клиента: один на заказ, без правок, рейтинг водителя пересчитывается', async () => {
+    const o = await order();
+    await expect(orders.review(o.id, 5)).rejects.toThrow(/после завершения/);
+    await drive(o.id, near, 3);
+    await orders.review(o.id, 3, 'долго ехал');
+    await expect(orders.review(o.id, 5, 'передумал')).rejects.toThrow(/уже оставлен/);
+    expect(Number((await db.query('SELECT rating FROM drivers WHERE id=$1', [near])).rows[0].rating)).toBe(3);
+    await expect(orders.review(o.id, 9)).rejects.toThrow(/от 1 до 5/);
   });
 
   it('подмена GPS помечает заказ на проверку', async () => {

@@ -3,7 +3,9 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { io, Socket } from 'socket.io-client';
 import request from 'supertest';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/configure';
 import { AuthService } from '../src/auth/auth.service';
 import { DbService } from '../src/db/db.service';
 import { seed } from '../src/db/seed';
@@ -67,8 +69,8 @@ describeDb('вход по ролям и мгновенные сообщения'
     d2 = await add('+998900000402', 400);
 
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = mod.createNestApplication();
-    app.setGlobalPrefix('api/v1');
+    app = mod.createNestApplication<NestExpressApplication>({ bodyParser: false });
+    configureApp(app as NestExpressApplication);
     await app.listen(0);
     url = await app.getUrl();
     http = request(app.getHttpServer());
@@ -88,7 +90,7 @@ describeDb('вход по ролям и мгновенные сообщения'
     await db.onModuleDestroy();
   });
   beforeEach(async () => {
-    await db.query('UPDATE drivers SET busy_order_id = NULL; DELETE FROM order_events; DELETE FROM tracks; DELETE FROM driver_ledger; DELETE FROM orders;');
+    await db.query('UPDATE drivers SET busy_order_id = NULL; DELETE FROM order_reviews; DELETE FROM order_events; DELETE FROM tracks; DELETE FROM driver_ledger; DELETE FROM orders; UPDATE drivers SET balance = 0;');
   });
 
   it('без входа доступна только проверка состояния', async () => {
@@ -152,6 +154,56 @@ describeDb('вход по ролям и мгновенные сообщения'
     await lost;
     expect((await got).driver.id).toBe(d2);
     expect((await db.query('SELECT busy_order_id FROM drivers WHERE id=$1', [d1])).rows[0].busy_order_id).toBeNull();
+  });
+
+  it('поездка по HTTP: трек частями, длинный трек в конце (больше 100 КБ), сервер живой', async () => {
+    expect((await http.get('/api/v1/health').expect(200)).body).toMatchObject({ ok: true, db: true });
+    const o = (await http.post('/api/v1/orders').set(as('oper')).send({ ...body(), requestId: 'r-1' }).expect(201)).body;
+    expect((await http.post('/api/v1/orders').set(as('oper')).send({ ...body(), requestId: 'r-1' }).expect(201)).body.id).toBe(o.id);
+    for (const step of ['accept', 'arrived', 'start']) await http.post(`/api/v1/orders/${o.id}/${step}`).set(as('d1')).send({}).expect(201);
+    const t0 = Math.floor(Date.now() / 1000) - 1500;
+    const fixes = Array.from({ length: 6000 }, (_, i) => ({ t: t0 + i / 4, lat: A.lat + (i * 2) / 111195, lon: A.lon, accuracyM: 5, mock: false }));
+    await http.post(`/api/v1/orders/${o.id}/track`).set(as('d2')).send({ fixes: fixes.slice(0, 10) }).expect(409); // чужой водитель
+    expect((await http.post(`/api/v1/orders/${o.id}/track`).set(as('d1')).send({ fixes: fixes.slice(0, 1000) }).expect(201)).body.received).toBe(1000);
+    const big = JSON.stringify({ fixes: fixes.slice(1000) });
+    expect(big.length).toBeGreaterThan(300_000);
+    const done = (await http.post(`/api/v1/orders/${o.id}/finish`).set(as('d1')).set('content-type', 'application/json').send(big).expect(201)).body;
+    expect(done.state).toBe('done');
+    expect(done.meter.totalKm).toBeCloseTo(12, 0);
+    // деньги за карту подтверждает только платёжный модуль по служебному ключу
+    await http.post(`/api/v1/orders/${o.id}/payment-confirmed`).set(as('oper')).send({ ref: 'x' }).expect(403);
+    await http.post(`/api/v1/orders/${o.id}/payment-confirmed`).set(as('d1')).send({ ref: 'x' }).expect(403);
+    await http.post(`/api/v1/orders/${o.id}/review`).set('x-api-key', process.env.API_KEY!).send({ rating: 5 }).expect(201);
+    await http.post(`/api/v1/orders/${o.id}/review`).set('x-api-key', process.env.API_KEY!).send({ rating: 1 }).expect(409);
+  });
+
+  it('касса и отчёты: оператор только пополняет, выплаты и штрафы проводит администратор, всё попадает в журнал', async () => {
+    await http.post(`/api/v1/drivers/${d1}/balance`).set(as('oper')).send({ kind: 'topup', amount: 40000 }).expect(201);
+    await http.post(`/api/v1/drivers/${d1}/balance`).set(as('oper')).send({ kind: 'payout', amount: 1000 }).expect(403);
+    await http.post(`/api/v1/drivers/${d1}/balance`).set(as('chuzhoy')).send({ kind: 'topup', amount: 1000 }).expect(403);
+    await http.post(`/api/v1/drivers/${d1}/balance`).set(as('d1')).send({ kind: 'topup', amount: 1000 }).expect(403);
+    expect((await http.post(`/api/v1/drivers/${d1}/balance`).set(as('admin')).send({ kind: 'payout', amount: 15000 }).expect(201)).body.balance).toBe(25000);
+    await http.get('/api/v1/reports/cash').set(as('oper')).expect(403);
+    const cash = (await http.get('/api/v1/reports/cash').set(as('admin')).query({ serviceId }).expect(200)).body;
+    expect(cash.staff.find((x: any) => x.login === 'oper').cashInHand).toBe(40000);
+    expect(cash.balances.owedToDrivers).toBe(25000);
+    expect((await http.get('/api/v1/reports/daily').set(as('oper')).expect(200)).body.orders.created).toBe(0);
+    const log = (await http.get('/api/v1/audit').set(as('admin')).expect(200)).body;
+    expect(log.map((x: any) => x.action)).toEqual(expect.arrayContaining(['balance_topup', 'balance_payout']));
+  });
+
+  it('вход отзывается сразу: блокировка сотрудника и «выйти на всех устройствах»', async () => {
+    await new AuthService(db).createStaff('uvolen', 'пароль-уволенного-1', 'operator', serviceId);
+    const t = (await http.post('/api/v1/auth/login').send({ login: 'uvolen', password: 'пароль-уволенного-1' }).expect(201)).body.token;
+    await http.get('/api/v1/orders/active').set('Authorization', `Bearer ${t}`).expect(200);
+    await db.query(`UPDATE staff SET active = false WHERE login = 'uvolen'`);
+    await http.get('/api/v1/orders/active').set('Authorization', `Bearer ${t}`).expect(401);
+
+    const t2 = (await http.post('/api/v1/auth/driver/login').send({ phone: '+998900000402', password: 'пароль-+998900000402' }).expect(201)).body.token;
+    await http.post('/api/v1/auth/logout-all').set('Authorization', `Bearer ${t2}`).expect(201);
+    await http.get('/api/v1/auth/me').set('Authorization', `Bearer ${t2}`).expect(401);
+    tok.d2 = (await http.post('/api/v1/auth/driver/login').send({ phone: '+998900000402', password: 'пароль-+998900000402' }).expect(201)).body.token;
+    await http.get('/api/v1/auth/me').set(as('d2')).expect(200);
   });
 
   it('канал мгновенных сообщений не открывается без токена', async () => {

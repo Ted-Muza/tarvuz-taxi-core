@@ -9,6 +9,8 @@ import { Notifier } from '../realtime/notifier';
 export interface CreateOrderDto {
   serviceId: number;
   groupId: number;
+  /** метка запроса: повтор с той же меткой вернёт уже созданный заказ, а не создаст второй */
+  requestId?: string;
   clientPhone: string;
   clientName?: string;
   /** «звонить на», если заказ для другого человека */
@@ -23,10 +25,37 @@ export interface CreateOrderDto {
 }
 
 export interface FinishDto {
-  fixes: Fix[];
-  waitMin?: number;
+  /** последние точки трека; остальные приходят по ходу поездки через addTrack */
+  fixes?: Fix[];
   stopMin?: number;
   payMethod?: 'cash' | 'card';
+  /** сумма, которую показал телефон водителя: расхождение с расчётом сервера отправляет заказ на проверку */
+  appTotal?: number;
+}
+
+type Packed = [number, number, number, number | null, number];
+const MAX_TRACK_POINTS = 40000;
+
+/** Точки трека в компактном виде для хранения: [время, широта, долгота, точность, признак подмены]. Битые точки отбрасываются. */
+function pack(fixes: Fix[]): Packed[] {
+  const out: Packed[] = [];
+  for (const f of fixes) {
+    if (!f || !Number.isFinite(f.t) || !Number.isFinite(f.lat) || !Number.isFinite(f.lon) || Math.abs(f.lat) > 90 || Math.abs(f.lon) > 180) continue;
+    out.push([f.t, f.lat, f.lon, Number.isFinite(f.accuracyM) ? (f.accuracyM as number) : null, f.mock ? 1 : 0]);
+  }
+  return out;
+}
+
+/** Обратно в точки, по порядку времени и без повторов: части трека могут прийти дважды или не по порядку. */
+function unpack(points: Packed[]): Fix[] {
+  const seen = new Set<number>();
+  const out: Fix[] = [];
+  for (const p of [...points].sort((a, b) => a[0] - b[0])) {
+    if (seen.has(p[0])) continue;
+    seen.add(p[0]);
+    out.push({ t: p[0], lat: p[1], lon: p[2], accuracyM: p[3] ?? undefined, mock: p[4] === 1 });
+  }
+  return out;
 }
 
 /** Пока нет маршрутизатора, расстояние по дорогам оценивается как прямая × этот коэффициент. */
@@ -57,7 +86,24 @@ export class OrdersService {
   async create(dto: CreateOrderDto, operatorId?: number) {
     if (!dto?.pickup?.text) throw new BadRequestException('не указан адрес подачи');
     const phone = normPhone(dto.clientPhone);
-    const id = await this.db.tx(async (db) => {
+    const requestId = dto.requestId ? String(dto.requestId).slice(0, 80) : null;
+    const repeated = async () => (requestId ? (await this.db.query('SELECT id FROM orders WHERE service_id=$1 AND request_id=$2', [dto.serviceId, requestId])).rows[0] : undefined);
+    const before = await repeated();
+    if (before) return this.get(Number(before.id));
+    let id: number;
+    try {
+      id = await this.createTx(dto, phone, requestId, operatorId);
+    } catch (e) {
+      // два одинаковых запроса пришли одновременно: второй получает заказ, созданный первым
+      const again = (e as { code?: string })?.code === '23505' ? await repeated() : undefined;
+      if (!again) throw e;
+      return this.get(Number(again.id));
+    }
+    return this.announce(id);
+  }
+
+  private createTx(dto: CreateOrderDto, phone: string, requestId: string | null, operatorId?: number): Promise<number> {
+    return this.db.tx(async (db) => {
       const group = (await db.query('SELECT id, service_id, tariff_id FROM crew_groups WHERE id=$1 AND service_id=$2', [dto.groupId, dto.serviceId])).rows[0];
       if (!group) throw new BadRequestException('группа экипажей не найдена');
       const client = (
@@ -81,18 +127,17 @@ export class OrdersService {
       const row = (
         await db.query(
           `INSERT INTO orders (service_id, group_id, tariff_id, client_id, contact_phone, passenger, source, pickup_text, pickup_lat, pickup_lon,
-                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at, required_attrs)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at, required_attrs, request_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
           [dto.serviceId, dto.groupId, group.tariff_id, client.id, dto.contactPhone ? normPhone(dto.contactPhone) : null, dto.passenger ?? null,
             dto.source ?? 'phone', a.text, a.lat ?? null, a.lon ?? null, b?.text ?? null, b?.lat ?? null, b?.lon ?? null, dto.comment ?? null,
-            JSON.stringify(surcharges), estimate, now, required],
+            JSON.stringify(surcharges), estimate, now, required, requestId],
         )
       ).rows[0];
       await this.move(db, row.id, State.SEARCHING, operatorId ? Actor.OPERATOR : Actor.SYSTEM, { actorId: operatorId });
       await this.dispatch(db, row.id);
       return Number(row.id);
     });
-    return this.announce(id);
   }
 
   // ---------- действия водителя ----------
@@ -146,35 +191,128 @@ export class OrdersService {
     });
   }
 
-  /** Завершение: сервер сам считает километры по треку и сумму по тарифу, списывает комиссию. */
-  finish(orderId: number, driverId: number, dto: FinishDto) {
-    if (!Array.isArray(dto?.fixes)) throw new BadRequestException('нужен трек поездки (fixes)');
-    if (dto.fixes.length > 20000) throw new BadRequestException('слишком длинный трек');
+  /**
+   * Часть трека по ходу поездки. Телефон отправляет точки каждые полминуты-минуту: если он разрядится
+   * или приложение закроется, поездка не потеряется, а оператор видит машину на карте.
+   */
+  async addTrack(orderId: number, driverId: number, fixes: Fix[]) {
+    if (!Array.isArray(fixes) || fixes.length > 5000) throw new BadRequestException('нужен список точек (fixes), не больше 5000 за раз');
+    const points = pack(fixes);
+    await this.db.tx(async (db) => {
+      const o = await this.lock(db, orderId);
+      this.own(o, driverId);
+      if (o.state !== State.IN_TRIP) throw new ConflictException('трек принимается только во время поездки');
+      await this.appendTrack(db, orderId, points);
+      const last = points[points.length - 1];
+      if (last) await db.query('UPDATE drivers SET lat=$2, lon=$3, seen_at=now() WHERE id=$1', [driverId, last[1], last[2]]);
+    });
+    return { ok: true, received: points.length };
+  }
+
+  private async appendTrack(db: Db, orderId: number, points: Packed[]) {
+    if (!points.length) return;
+    const have = (await db.query('SELECT jsonb_array_length(points) AS n FROM tracks WHERE order_id=$1', [orderId])).rows[0]?.n ?? 0;
+    if (have + points.length > MAX_TRACK_POINTS) throw new BadRequestException('слишком длинный трек');
+    await db.query(
+      `INSERT INTO tracks (order_id, points) VALUES ($1, $2::jsonb) ON CONFLICT (order_id) DO UPDATE SET points = tracks.points || EXCLUDED.points`,
+      [orderId, JSON.stringify(points)],
+    );
+  }
+
+  /**
+   * Завершение: сервер сам считает километры по всему треку и сумму по тарифу, списывает комиссию и налог.
+   * Ожидание клиента считается по времени сервера (от «на месте» до «клиент в машине»), а не со слов телефона.
+   * Оплата картой зачисляется водителю только после подтверждения платёжной системы (confirmPayment).
+   */
+  finish(orderId: number, driverId: number, dto: FinishDto = {}) {
+    const last = dto?.fixes ?? [];
+    if (!Array.isArray(last)) throw new BadRequestException('fixes должен быть списком точек');
+    if (last.length > 20000) throw new BadRequestException('слишком длинный трек');
     return this.act(orderId, async (db, o) => {
       this.own(o, driverId);
+      await this.appendTrack(db, orderId, pack(last));
+      const stored = ((await db.query('SELECT points FROM tracks WHERE order_id=$1', [orderId])).rows[0]?.points ?? []) as Packed[];
+      const fixes = unpack(stored);
       const tariff = await this.tariff(db, o.tariff_id);
-      const meter = measure(dto.fixes, { idleSpeedKmh: tariff.idleSpeedKmh ?? 5 });
+      const meter = measure(fixes, { idleSpeedKmh: tariff.idleSpeedKmh ?? 5 });
+
+      const now = Date.now();
+      const started = o.started_at ? new Date(o.started_at).getTime() : now;
+      const waitMin = o.arrived_at ? Math.max(0, (started - new Date(o.arrived_at).getTime()) / 60000) : 0;
+      const tripMin = Math.max(0, (now - started) / 60000);
+      const askedStop = Number.isFinite(dto.stopMin) ? Math.max(0, dto.stopMin as number) : 0;
+      const stopMin = Math.min(askedStop, tripMin + 1);
+
       const surcharges: Surcharge[] = [...activeTimeSurcharges(tariff, new Date(o.created_at)), ...(o.surcharges as Surcharge[])];
       const receipt: Receipt = calculate(
         tariff,
-        { cityKm: meter.cityKm, countryKm: meter.countryKm, segments: meter.segments, idleMin: meter.idleS / 60, waitMin: dto.waitMin ?? 0, stopMin: dto.stopMin ?? 0 },
+        { cityKm: meter.cityKm, countryKm: meter.countryKm, segments: meter.segments, idleMin: meter.idleS / 60, waitMin, stopMin },
         surcharges,
       );
+
+      // причины, по которым заказ должен посмотреть оператор
+      const reasons: string[] = [];
+      if (fixes.length < 2) reasons.push('нет трека');
+      if (meter.mockDetected) reasons.push('подмена GPS');
+      else if (meter.needsReview) reasons.push('разрывы GPS');
+      const outside = fixes.filter((f) => f.t * 1000 < started - 30 * 60_000 || f.t * 1000 > now + 30 * 60_000).length;
+      if (fixes.length && outside / fixes.length > 0.2) reasons.push('время трека не совпадает с поездкой');
+      if (askedStop > tripMin + 1) reasons.push('остановки дольше поездки');
+      const appTotal = Number.isFinite(dto.appTotal) ? (dto.appTotal as number) : null;
+      if (appTotal != null && Math.abs(appTotal - receipt.total) > 100) reasons.push('сумма на телефоне отличается от расчёта сервера');
+
       const card = dto.payMethod === 'card';
       await this.move(db, orderId, State.DONE, Actor.DRIVER, { actorId: driverId });
       await db.query(
-        `UPDATE orders SET meter=$2, receipt=$3, total=$4, pay_method=$5, needs_review=$6, finished_at=now() WHERE id=$1`,
-        [orderId, JSON.stringify(meter), JSON.stringify(receipt), receipt.total, card ? 'card' : 'cash', meter.needsReview],
+        `UPDATE orders SET meter=$2, receipt=$3, total=$4, pay_method=$5, pay_status=$6, needs_review=$7, review_reasons=$8, app_total=$9, finished_at=now() WHERE id=$1`,
+        [orderId, JSON.stringify(meter), JSON.stringify(receipt), receipt.total, card ? 'card' : 'cash', card ? 'pending' : 'none', reasons.length > 0, reasons, appTotal],
       );
-      await db.query('INSERT INTO tracks (order_id, points) VALUES ($1, $2)', [orderId, JSON.stringify(dto.fixes.map((f) => [f.t, f.lat, f.lon, f.accuracyM ?? null]))]);
 
       const rule = (await db.query('SELECT r.name, r.fixed, r.percent, r.credit FROM settlement_rules r JOIN crew_groups g ON g.settlement_rule_id = r.id WHERE g.id=$1', [o.group_id])).rows[0];
       const settle = { name: rule.name, fixed: Number(rule.fixed), percent: Number(rule.percent), credit: rule.credit };
       const fee = driverDelta(settle, receipt.total, false);
-      if (card) await this.ledger(db, driverId, receipt.total, 'card_income', orderId, 'оплата картой');
       if (fee !== 0) await this.ledger(db, driverId, fee, fee > 0 ? 'bonus' : 'commission', orderId, settle.name);
+      // налог с оборота водителя: служба удерживает его как налоговый агент, если это включено в настройках службы
+      const settings = ((await db.query('SELECT settings FROM services WHERE id=$1', [o.service_id])).rows[0]?.settings ?? {}) as { tax_percent?: number };
+      const tax = Math.round((receipt.total * Number(settings.tax_percent ?? 0)) / 100);
+      if (tax > 0) await this.ledger(db, driverId, -tax, 'tax', orderId, `налог с оборота ${settings.tax_percent}%`);
       await this.freeDriver(db, driverId);
     });
+  }
+
+  /**
+   * Платёжная система подтвердила оплату картой: сумма зачисляется на баланс водителя.
+   * Повторное подтверждение ничего не меняет. Со слов водителя деньги не зачисляются никогда.
+   */
+  async confirmPayment(orderId: number, ref: string) {
+    if (!ref) throw new BadRequestException('нужен номер платежа');
+    await this.db.tx(async (db) => {
+      const o = await this.lock(db, orderId);
+      if (o.state !== State.DONE || o.pay_method !== 'card') throw new ConflictException('заказ не ждёт оплаты картой');
+      if (o.pay_status === 'paid') return;
+      await db.query(`UPDATE orders SET pay_status='paid', pay_ref=$2 WHERE id=$1`, [orderId, String(ref).slice(0, 120)]);
+      await this.ledger(db, o.driver_id, Number(o.total), 'card_income', orderId, `оплата картой ${String(ref).slice(0, 60)}`);
+    });
+    return this.announce(orderId);
+  }
+
+  /** Отзыв клиента. Один на заказ и без правок: так требует закон об электронной коммерции. */
+  async review(orderId: number, rating: number, text?: string) {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new BadRequestException('оценка от 1 до 5');
+    await this.db.tx(async (db) => {
+      const o = await this.lock(db, orderId);
+      if (![State.DONE, State.CANCELLED, State.NO_SHOW].includes(o.state)) throw new ConflictException('отзыв можно оставить после завершения заказа');
+      const ins = await db.query('INSERT INTO order_reviews (order_id, rating, text) VALUES ($1,$2,$3) ON CONFLICT (order_id) DO NOTHING', [orderId, rating, text ? String(text).slice(0, 2000) : null]);
+      if (!ins.rowCount) throw new ConflictException('отзыв на этот заказ уже оставлен');
+      if (o.driver_id != null) {
+        await db.query(
+          `UPDATE drivers SET rating = COALESCE((SELECT round(avg(rating), 2) FROM (SELECT r.rating FROM order_reviews r JOIN orders x ON x.id = r.order_id
+                                                 WHERE x.driver_id = $1 ORDER BY r.created_at DESC LIMIT 100) t), rating) WHERE id=$1`,
+          [o.driver_id],
+        );
+      }
+    });
+    return { ok: true };
   }
 
   // ---------- действия оператора и клиента ----------
@@ -448,7 +586,10 @@ function view(o: any) {
     receipt: o.receipt,
     meter: o.meter,
     payMethod: o.pay_method,
+    payStatus: o.pay_status as string,
+    appTotal: n(o.app_total),
     needsReview: o.needs_review,
+    reviewReasons: o.review_reasons as string[],
     cancelReason: o.cancel_reason,
     createdAt: o.created_at,
     finishedAt: o.finished_at,

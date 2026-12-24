@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 
 @Injectable()
@@ -6,6 +6,18 @@ export class DriversService {
   constructor(private readonly db: DbService) {}
 
   async setOnline(driverId: number, online: boolean) {
+    if (online) {
+      // закон обязывает службу проверять лицензию исполнителя: с истёкшей лицензией на линию не выйти
+      const d = (
+        await this.db.query(
+          `SELECT d.licence_no, d.licence_until < (now() AT TIME ZONE 'Asia/Tashkent')::date AS expired, s.settings
+           FROM drivers d JOIN services s ON s.id = d.service_id WHERE d.id=$1 AND d.active`,
+          [driverId],
+        )
+      ).rows[0];
+      if (d?.expired) throw new ConflictException('срок лицензии истёк: обновите лицензию и сообщите оператору');
+      if (d && d.settings?.require_licence && !d.licence_no) throw new ConflictException('в карточке водителя не указана лицензия');
+    }
     const r = await this.db.query('UPDATE drivers SET online=$2, seen_at=now() WHERE id=$1 AND active RETURNING id, service_id, online', [driverId, online]);
     if (!r.rows[0]) throw new NotFoundException('водитель не найден');
     return r.rows[0] as { id: number; service_id: number; online: boolean };
@@ -79,14 +91,16 @@ export class DriversService {
       this.db.query(
         `SELECT count(*) AS rides, COALESCE(sum(o.total), 0) AS total,
                 COALESCE((SELECT -sum(l.amount) FROM driver_ledger l JOIN orders x ON x.id = l.order_id
-                          WHERE l.driver_id = $1 AND l.kind = 'commission' AND ${where.replace(/o\./g, 'x.')}), 0) AS commission
+                          WHERE l.driver_id = $1 AND l.kind = 'commission' AND ${where.replace(/o\./g, 'x.')}), 0) AS commission,
+                COALESCE((SELECT -sum(l.amount) FROM driver_ledger l JOIN orders x ON x.id = l.order_id
+                          WHERE l.driver_id = $1 AND l.kind = 'tax' AND ${where.replace(/o\./g, 'x.')}), 0) AS tax
          FROM orders o WHERE o.driver_id = $1 AND o.state = 'done' AND ${where}`,
         [driverId, from],
       );
     const tz = `AT TIME ZONE 'Asia/Tashkent'`;
     const m = (await q(`date_trunc('month', o.finished_at ${tz}) = $2::date`)).rows[0];
     const y = (await q(`date_trunc('year', o.finished_at ${tz}) = date_trunc('year', $2::date) AND o.finished_at ${tz} < ($2::date + interval '1 month')`)).rows[0];
-    const n = (r: any) => ({ rides: Number(r.rides), total: Number(r.total), commission: Number(r.commission) });
+    const n = (r: any) => ({ rides: Number(r.rides), total: Number(r.total), commission: Number(r.commission), tax: Number(r.tax) });
     return { driverId, month, monthTotals: n(m), yearToDate: n(y) };
   }
 
@@ -95,6 +109,26 @@ export class DriversService {
     const out: Record<string, string[]> = { client: [], driver: [], operator: [] };
     for (const r of rows) out[r.actor].push(r.text);
     return out;
+  }
+
+  /**
+   * Операция по балансу водителя, которую проводит сотрудник: пополнение, выплата, штраф, премия, ручная правка.
+   * Сумма всегда положительная, знак задаёт вид операции; у ручной правки знак задаёт сама сумма.
+   * Каждая операция записывается с тем, кто её провёл: по этим записям сводится касса.
+   */
+  async adjustBalance(driverId: number, kind: 'topup' | 'payout' | 'fine' | 'bonus' | 'manual', amount: number, note: string | undefined, staffId: number) {
+    if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 100_000_000) throw new BadRequestException('сумма должна быть целым числом сум, не ноль');
+    if (kind !== 'manual' && amount < 0) throw new BadRequestException('сумма должна быть положительной');
+    if ((kind === 'manual' || kind === 'fine' || kind === 'bonus') && !note?.trim()) throw new BadRequestException('для этой операции нужно пояснение');
+    const signed = kind === 'payout' || kind === 'fine' ? -amount : amount;
+    return this.db.tx(async (db) => {
+      const d = (await db.query('SELECT balance FROM drivers WHERE id=$1 AND active FOR UPDATE', [driverId])).rows[0];
+      if (!d) throw new NotFoundException('водитель не найден');
+      if (kind === 'payout' && Number(d.balance) < amount) throw new ConflictException('на балансе меньше, чем сумма выплаты');
+      await db.query('INSERT INTO driver_ledger (driver_id, amount, kind, note, staff_id) VALUES ($1,$2,$3,$4,$5)', [driverId, signed, kind, note?.trim() || null, staffId]);
+      const r = (await db.query('UPDATE drivers SET balance = balance + $2 WHERE id=$1 RETURNING balance', [driverId, signed])).rows[0];
+      return { driverId, kind, amount: signed, balance: Number(r.balance) };
+    });
   }
 
   async ledger(driverId: number, limit = 50) {

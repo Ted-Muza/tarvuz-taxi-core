@@ -2,7 +2,9 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, 
 import { Roles, Who } from '../auth/auth.guard';
 import { Principal } from '../auth/auth.service';
 import { Actor } from '../core';
+import { AuditService } from '../taxi/audit.service';
 import { ClientsService } from '../taxi/clients.service';
+import { ReportsService } from '../taxi/reports.service';
 import { DriversService } from '../taxi/drivers.service';
 import { CreateOrderDto, FinishDto, OrdersService } from '../taxi/orders.service';
 
@@ -30,6 +32,8 @@ export class TaxiController {
     private readonly orders: OrdersService,
     private readonly drivers: DriversService,
     private readonly clients: ClientsService,
+    private readonly reports: ReportsService,
+    private readonly audit: AuditService,
   ) {}
 
   private async own(who: Principal, orderId: number) {
@@ -97,6 +101,30 @@ export class TaxiController {
     return this.orders.noShow(id, driverOf(who, b?.driverId));
   }
 
+  /** Часть трека по ходу поездки: телефон шлёт точки каждые полминуты-минуту. */
+  @Roles('driver')
+  @Post('orders/:id/track')
+  track(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { fixes: any[]; driverId?: number }) {
+    return this.orders.addTrack(id, driverOf(who, b?.driverId), b?.fixes);
+  }
+
+  /** Подтверждение оплаты картой: вызывает только платёжный модуль по служебному ключу, не водитель и не оператор. */
+  @Roles('system')
+  @Post('orders/:id/payment-confirmed')
+  async paid(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { ref: string }) {
+    const o = await this.orders.confirmPayment(id, b?.ref);
+    await this.audit.log(who, 'payment_confirmed', 'order', id, { ref: b?.ref, total: o.total });
+    return o;
+  }
+
+  /** Отзыв клиента: из клиентского приложения по служебному ключу или со слов клиента оператором. */
+  @Roles('system', 'operator')
+  @Post('orders/:id/review')
+  async review(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { rating: number; text?: string }) {
+    await this.own(who, id);
+    return this.orders.review(id, Number(b?.rating), b?.text);
+  }
+
   @Roles('driver')
   @Post('orders/:id/finish')
   finish(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: FinishDto & { driverId?: number }) {
@@ -108,14 +136,18 @@ export class TaxiController {
   @Post('orders/:id/cancel')
   async cancel(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { reason: string }) {
     await this.own(who, id);
-    return this.orders.cancel(id, who.kind === 'system' ? Actor.CLIENT : Actor.OPERATOR, b?.reason, who.kind === 'staff' ? who.id : undefined);
+    const o = await this.orders.cancel(id, who.kind === 'system' ? Actor.CLIENT : Actor.OPERATOR, b?.reason, who.kind === 'staff' ? who.id : undefined);
+    await this.audit.log(who, 'order_cancel', 'order', id, { reason: b?.reason });
+    return o;
   }
 
   @Roles('operator')
   @Post('orders/:id/assign')
   async assign(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { driverId: number }) {
     await this.own(who, id);
-    return this.orders.assign(id, int(b?.driverId, 'driverId'), who.id);
+    const o = await this.orders.assign(id, int(b?.driverId, 'driverId'), who.id);
+    await this.audit.log(who, 'order_assign', 'order', id, { driverId: b?.driverId });
+    return o;
   }
 
   @Roles('operator', 'partner')
@@ -132,7 +164,26 @@ export class TaxiController {
   async groups(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { groupIds: number[] }) {
     sameService(who, await this.drivers.serviceOf(id));
     if (!Array.isArray(b?.groupIds)) throw new BadRequestException('нужен список groupIds');
-    return this.drivers.setExtraGroups(id, b.groupIds);
+    const r = await this.drivers.setExtraGroups(id, b.groupIds);
+    await this.audit.log(who, 'driver_groups', 'driver', id, { groupIds: b.groupIds });
+    return r;
+  }
+
+  /**
+   * Операция по балансу водителя. Оператор может только принять пополнение; выплату, штраф, премию
+   * и ручную правку проводит администратор. Всё записывается в журнал с именем сотрудника.
+   */
+  @Roles('operator')
+  @Post('drivers/:id/balance')
+  async balance(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { kind: 'topup' | 'payout' | 'fine' | 'bonus' | 'manual'; amount: number; note?: string }) {
+    if (who.kind !== 'staff') throw new ForbiddenException('операции по балансу проводит сотрудник');
+    sameService(who, await this.drivers.serviceOf(id));
+    if (!['topup', 'payout', 'fine', 'bonus', 'manual'].includes(b?.kind)) throw new BadRequestException('вид операции: topup, payout, fine, bonus или manual');
+    if (b.kind !== 'topup' && who.role !== 'admin') throw new ForbiddenException('эту операцию проводит только администратор');
+    const r = await this.drivers.adjustBalance(id, b.kind, Number(b.amount), b.note, who.id);
+    await this.audit.log(who, `balance_${b.kind}`, 'driver', id, { amount: r.amount, balance: r.balance, note: b.note });
+    if (r.balance >= 0) await this.orders.redispatch(await this.drivers.serviceOf(id)); // баланс пополнен: водителю снова идут заказы
+    return r;
   }
 
   @Roles('driver')
@@ -173,6 +224,30 @@ export class TaxiController {
     const id = who.kind === 'driver' ? await this.drivers.serviceOf(who.id) : int(serviceId ?? who.serviceId, 'serviceId');
     sameService(who, id);
     return this.drivers.cancelReasons(id);
+  }
+
+  /** Сводка за день для владельца: заказы, оборот, комиссия, налог, причины отмен. */
+  @Roles('operator', 'partner')
+  @Get('reports/daily')
+  daily(@Who() who: Principal, @Query('serviceId') serviceId?: string, @Query('date') date?: string) {
+    const id = int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return this.reports.daily(id, date);
+  }
+
+  /** Касса по сотрудникам и общий долг перед водителями: только владелец службы и администратор. */
+  @Roles('partner')
+  @Get('reports/cash')
+  async cash(@Who() who: Principal, @Query('serviceId') serviceId?: string, @Query('date') date?: string) {
+    const id = int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return { ...(await this.reports.cash(id, date)), balances: await this.reports.balances(id) };
+  }
+
+  @Roles('partner')
+  @Get('audit')
+  auditLog(@Who() who: Principal, @Query('limit') limit?: string) {
+    return this.audit.list(who.serviceId, limit ? Number(limit) : 100);
   }
 
   @Roles('operator', 'system')

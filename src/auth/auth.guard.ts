@@ -14,20 +14,20 @@ export const Who = createParamDecorator((_: unknown, ctx: ExecutionContext): Pri
 export class AuthGuard implements CanActivate {
   constructor(private readonly auth: AuthService, private readonly reflector: Reflector) {}
 
-  canActivate(ctx: ExecutionContext): boolean {
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const targets = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>('public', targets)) return true;
     const req = ctx.switchToHttp().getRequest();
-    const principal = this.principal(req.headers);
+    const principal = await this.principal(req.headers);
     req.principal = principal;
     const roles = this.reflector.getAllAndOverride<Role[]>('roles', targets) ?? [];
     if (principal.role !== 'admin' && !roles.includes(principal.role)) throw new ForbiddenException('недостаточно прав');
     return true;
   }
 
-  private principal(headers: Record<string, string | undefined>): Principal {
+  private async principal(headers: Record<string, string | undefined>): Promise<Principal> {
     const bearer = /^Bearer (.+)$/.exec(headers.authorization ?? '')?.[1];
-    if (bearer) return this.auth.verify(bearer);
+    if (bearer) return this.auth.authenticate(bearer);
     // служебный ключ: для своих серверов (сайт, клиентское приложение), не для людей
     const key = process.env.API_KEY;
     const given = headers['x-api-key'];
