@@ -1,7 +1,7 @@
 // Операторская: карточка клиента, новый заказ, заказы в работе, карта, свободные водители.
 let reasons = { operator: [] }, orders = [], drivers = [], openId = null, filter = 'live', A = null, B = null, pick = null, timer = null, groupId = null, attrs = new Set(), lastPts = [], map, layer, routeLine = null, seenIds = null;
 
-initLogin(['admin', 'operator', 'partner'], async () => {
+initLogin(['admin', 'operator'], async () => {
   groupId = cat.groups[0]?.id ?? null;
   reasons = await api('cancel-reasons?serviceId=' + sid).catch(() => ({ operator: [] }));
   $('toAdmin').style.display = me.role === 'operator' ? 'none' : '';
