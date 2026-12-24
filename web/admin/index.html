@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarvuz · Управление</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/shared/style.css">
+</head>
+<body>
+<div id="login" style="display:none">
+  <div class="brand" style="color:var(--g);font-size:20px">TARVUZ</div>
+  <div class="mute" data-uz="Boshqaruv paneliga kirish">Вход в управление службой</div>
+  <label class="f"><span data-uz="Login">Логин</span><input id="lg" autocomplete="username" autocapitalize="off"></label>
+  <label class="f"><span data-uz="Parol">Пароль</span><input id="pw" type="password" autocomplete="current-password"></label>
+  <button id="go" class="btn" data-uz="Kirish">Войти</button>
+  <div style="display:flex;gap:6px"><button class="chip" data-lang="ru">Русский</button><button class="chip" data-lang="uz">O‘zbekcha</button></div>
+  <div id="lerr" style="color:var(--redd);min-height:18px;font-weight:600;font-size:13px"></div>
+</div>
+<div id="app">
+  <header>
+    <div class="brand">TARVUZ</div>
+    <div class="seg"><a href="/operator/" data-uz="Operator xonasi">Операторская</a><a class="on" data-uz="Boshqaruv">Управление</a></div>
+    <div style="display:flex;gap:18px;font-size:13px;margin-left:auto;flex-wrap:wrap;align-items:center">
+      <div id="who"></div>
+      <div class="seg"><button data-lang="ru">RU</button><button data-lang="uz">UZ</button></div>
+      <button class="btn sm dark" id="out" data-uz="Chiqish">Выйти</button>
+    </div>
+  </header>
+  <div id="ad">
+    <nav id="adnav">
+      <a data-s="sum" data-uz="Kunlik hisobot">Сводка</a>
+      <a data-s="ord" data-uz="Buyurtmalar">Заказы</a>
+      <a data-s="drv" data-uz="Haydovchilar va mashinalar">Водители и машины</a>
+      <a data-s="tar" data-uz="Tariflar">Тарифы</a>
+      <a data-s="atr" data-uz="Atributlar">Атрибуты</a>
+      <a data-s="cli" data-uz="Mijozlar">Клиенты</a>
+      <a data-s="plc" data-uz="Manzillar">Адреса</a>
+      <a data-s="stf" data-uz="Operatorlar va rollar">Операторы и роли</a>
+      <a data-s="rep" data-uz="Hisobotlar">Отчёты</a>
+      <a data-s="log" data-uz="Amallar jurnali">Журнал действий</a>
+    </nav>
+    <main id="admain"></main>
+  </div>
+</div>
+<div id="toast"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js"></script>
+<script src="/shared/common.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

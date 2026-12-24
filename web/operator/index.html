@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarvuz · Операторская</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/shared/style.css">
+</head>
+<body>
+<div id="login" style="display:none">
+  <div class="brand" style="color:var(--g);font-size:20px">TARVUZ</div>
+  <div class="mute" data-uz="Operatorlar uchun kirish">Вход в операторскую</div>
+  <label class="f"><span data-uz="Login">Логин</span><input id="lg" autocomplete="username" autocapitalize="off"></label>
+  <label class="f"><span data-uz="Parol">Пароль</span><input id="pw" type="password" autocomplete="current-password"></label>
+  <button id="go" class="btn" data-uz="Kirish">Войти</button>
+  <div style="display:flex;gap:6px"><button class="chip" data-lang="ru">Русский</button><button class="chip" data-lang="uz">O‘zbekcha</button></div>
+  <div id="lerr" style="color:var(--redd);min-height:18px;font-weight:600;font-size:13px"></div>
+</div>
+
+<div id="app">
+  <header>
+    <div class="brand">TARVUZ</div>
+    <div class="seg"><a class="on" data-uz="Operator xonasi">Операторская</a><a href="/admin/" id="toAdmin" data-uz="Boshqaruv">Управление</a></div>
+    <div style="display:flex;gap:18px;font-size:13px;margin-left:auto;flex-wrap:wrap;align-items:center">
+      <div><span data-uz="Ishdagi buyurtmalar">Заказов в работе</span> <b id="s-act">0</b></div>
+      <div><span data-uz="Liniyadagi haydovchilar">Водителей на линии</span> <b id="s-drv">0</b></div>
+      <div id="who"></div>
+      <div class="seg"><button data-lang="ru">RU</button><button data-lang="uz">UZ</button></div>
+      <button class="btn sm dark" id="out" data-uz="Chiqish">Выйти</button>
+    </div>
+  </header>
+
+  <div style="display:flex;flex-wrap:wrap;gap:16px;padding:16px 20px;align-items:flex-start">
+    <div class="col" style="flex:2 1 440px">
+      <div class="box" style="display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div style="background:var(--g);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px" data-uz="MIJOZ · TAKSI">КЛИЕНТ · ТАКСИ</div>
+          <div class="mute" data-uz="qo‘ng‘iroq qilayotgan raqamni kiriting">введите номер звонящего</div>
+        </div>
+        <input id="n-phone" placeholder="+998 90 123 45 67" inputmode="tel" style="font-size:18px;font-weight:700">
+        <div id="c-card"></div>
+      </div>
+
+      <div class="box" style="display:flex;flex-direction:column;gap:10px">
+        <div class="h" data-uz="Yangi taksi buyurtmasi">Новый заказ такси</div>
+        <label class="f"><span data-uz="Mijoz ismi">Имя клиента</span><input id="n-name"></label>
+        <label class="f"><span><span data-uz="Qayerdan">Откуда</span> <span id="a-st"></span></span>
+          <div style="display:flex;gap:8px"><div class="ac" style="flex:1"><input id="n-from" autocomplete="off" placeholder="Адрес или ориентир" data-uz-ph="Manzil yoki mo‘ljal"><div class="list" id="ac-from" style="display:none"></div></div><button class="btn line sm" id="pickA" type="button" style="white-space:nowrap" data-uz="A xaritada">А на карте</button></div></label>
+        <label class="f"><span><span data-uz="Qayerga">Куда</span> <span id="b-st"></span></span>
+          <div style="display:flex;gap:8px"><div class="ac" style="flex:1"><input id="n-to" autocomplete="off" placeholder="Можно не указывать" data-uz-ph="Ko‘rsatmasa ham bo‘ladi"><div class="list" id="ac-to" style="display:none"></div></div><button class="btn line sm" id="pickB" type="button" style="white-space:nowrap" data-uz="B xaritada">Б на карте</button></div></label>
+        <div class="grid2">
+          <label class="f"><span data-uz="Qo‘ng‘iroq qilinadigan raqam (boshqa odam uchun)">Звонить на (если заказ для другого)</span><input id="n-contact" inputmode="tel"></label>
+          <label class="f"><span data-uz="Yo‘lovchi">Пассажир</span><input id="n-pass"></label>
+        </div>
+        <div class="sec" data-uz="Tarif">Тариф</div>
+        <div id="n-groups" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+        <div class="sec" data-uz="Qo‘shimcha to‘lovlar">Доплаты</div>
+        <div id="n-extra" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+        <div class="sec" data-uz="Mashinaga talablar">Требования к машине</div>
+        <div id="n-req" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+        <label class="f"><span data-uz="Haydovchiga izoh">Комментарий водителю</span><input id="n-comment"></label>
+        <div style="background:var(--pale);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:4px">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px"><div><b data-uz="Ekipaj: avtomatik">Экипаж: автоматически</b></div><div id="n-near"></div></div>
+          <div class="mute" style="line-height:1.5" data-uz="Eng yaqin bo‘sh haydovchi tayinlanadi. Yaqinda hech kim bo‘lmasa, buyurtma efirga chiqadi va uni istalgan haydovchi oladi. Qo‘lda tayinlash buyurtmalar jadvalida.">Назначается ближайший свободный. Если рядом никого нет, заказ уходит в эфир и его берёт любой водитель. Назначить вручную можно в таблице заказов.</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;padding-top:4px">
+          <div><div class="mute" id="n-estl"></div><div style="font-size:26px;font-weight:700" id="n-est">—</div></div>
+          <div style="display:flex;gap:8px"><button class="btn line" id="n-clear" data-uz="Tozalash">Очистить</button><button class="btn" id="n-go" style="padding:14px 20px;min-height:48px" data-uz="Yaratish · Enter">Создать · Enter</button></div>
+        </div>
+      </div>
+
+      <div class="box" id="histBox" style="display:none">
+        <div class="h" style="margin-bottom:8px" data-uz="Mijoz buyurtmalari tarixi">История заказов клиента</div>
+        <div style="overflow-x:auto"><table class="t" style="min-width:380px"><thead><tr><th style="width:22%" data-uz="Sana">Дата</th><th style="width:40%" data-uz="Yo‘nalish">Маршрут</th><th style="width:24%" data-uz="Natija">Итог</th><th class="r" style="width:14%" data-uz="Summa">Сумма</th></tr></thead><tbody id="hist"></tbody></table></div>
+      </div>
+    </div>
+
+    <div class="col" style="flex:3 1 620px">
+      <div class="box" style="padding:14px 16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <div class="h" id="o-title"></div>
+          <div style="display:flex;gap:6px" id="o-tabs"><span class="chip on" data-f="live"><span data-uz="Joriy">Текущие</span> <b id="o-n1">0</b></span><span class="chip" data-f="done"><span data-uz="Tugagan">Завершённые</span> <b id="o-n2">0</b></span><span class="chip" data-f="bad"><span data-uz="Muammoli">Проблемные</span> <b id="o-n3">0</b></span></div>
+        </div>
+        <div style="overflow:auto;max-height:420px"><table class="t" style="min-width:640px"><thead><tr><th style="width:9%">№</th><th style="width:9%" data-uz="Vaqt">Время</th><th style="width:30%" data-uz="Yo‘nalish">Маршрут</th><th style="width:20%" data-uz="Haydovchi">Водитель</th><th style="width:19%" data-uz="Holat">Состояние</th><th class="r" style="width:13%" data-uz="Summa">Сумма</th></tr></thead><tbody id="orders"></tbody></table></div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:16px">
+        <div class="box" style="flex:2 1 380px;min-width:0;padding:14px 16px">
+          <div class="h" style="margin-bottom:8px" id="m-title"></div>
+          <div id="map" class="map"></div>
+          <div style="display:flex;gap:16px;margin-top:8px;flex-wrap:wrap" class="mute"><div data-uz="Yashil: bo‘sh">Зелёный контур: свободен</div><div data-uz="Kulrang: band">Серый контур: занят</div><div data-uz="Qizil: buyurtma kutmoqda">Красный контур: заказ ждёт</div><div id="m-base"></div></div>
+        </div>
+        <div class="box" style="flex:1 1 240px;min-width:0;padding:14px 16px">
+          <div class="h" style="margin-bottom:8px" data-uz="Bo‘sh haydovchilar">Свободные водители</div>
+          <div id="free" style="display:flex;flex-direction:column;gap:8px;font-size:13px"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js"></script>
+<script src="/shared/common.js"></script>
+<script src="operator.js"></script>
+</body>
+</html>

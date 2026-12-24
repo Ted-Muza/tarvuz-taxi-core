@@ -23,6 +23,8 @@ export interface CreateOrderDto {
   comment?: string;
   /** названия доплат из справочника атрибутов службы */
   attributes?: string[];
+  /** расстояние по дорогам, если его посчитал сервер маршрутов; иначе берётся прямая с поправкой */
+  routeKm?: number;
 }
 
 export interface FinishDto {
@@ -122,7 +124,7 @@ export class OrdersService {
       let estimate: number | null = null;
       const { pickup: a, destination: b } = dto;
       if (a.lat != null && a.lon != null && b?.lat != null && b?.lon != null) {
-        const km = (haversineM(a.lat, a.lon, b.lat, b.lon) / 1000) * ROAD_FACTOR;
+        const km = dto.routeKm != null && dto.routeKm > 0 ? dto.routeKm : (haversineM(a.lat, a.lon, b.lat, b.lon) / 1000) * ROAD_FACTOR;
         estimate = calculate(tariff, { cityKm: km }, [...activeTimeSurcharges(tariff, now), ...surcharges]).total;
       }
       const row = (
@@ -577,7 +579,7 @@ export class OrdersService {
   /** Доплаты заказа и те атрибуты, которые обязаны быть у водителя. */
   private async attributeSurcharges(db: Db, serviceId: number, names: string[]): Promise<{ surcharges: Surcharge[]; required: string[] }> {
     if (!names.length) return { surcharges: [], required: [] };
-    const rows = (await db.query('SELECT name, amount, percent, requires_driver FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, names])).rows;
+    const rows = (await db.query('SELECT name, amount, percent, requires_driver FROM attributes WHERE service_id=$1 AND active AND name = ANY($2)', [serviceId, names])).rows;
     const missing = names.filter((n) => !rows.some((r) => r.name === n));
     if (missing.length) throw new BadRequestException(`неизвестные атрибуты: ${missing.join(', ')}`);
     return {

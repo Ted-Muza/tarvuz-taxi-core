@@ -4,6 +4,7 @@ import { AuthController } from './api/auth.controller';
 import { EstimateController } from './api/estimate.controller';
 import { HealthController } from './api/health.controller';
 import { TariffRegistry } from './api/tariff.registry';
+import { AdminController } from './api/admin.controller';
 import { PanelController } from './api/panel.controller';
 import { TaxiController } from './api/taxi.controller';
 import { AuthGuard } from './auth/auth.guard';
@@ -16,11 +17,12 @@ import { ClientsService } from './taxi/clients.service';
 import { ReportsService } from './taxi/reports.service';
 import { DriversService } from './taxi/drivers.service';
 import { OrdersService } from './taxi/orders.service';
+import { RoutingService } from './taxi/routing.service';
 
 @Module({
-  controllers: [HealthController, AuthController, EstimateController, TaxiController, PanelController],
+  controllers: [HealthController, AuthController, EstimateController, TaxiController, PanelController, AdminController],
   providers: [
-    TariffRegistry, DbService, Notifier, AuthService, DriversService, ClientsService, ReportsService, AuditService, RealtimeGateway,
+    TariffRegistry, DbService, Notifier, AuthService, DriversService, ClientsService, ReportsService, AuditService, RoutingService, RealtimeGateway,
     { provide: OrdersService, useFactory: (db: DbService, n: Notifier) => new OrdersService(db, n), inject: [DbService, Notifier] },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],

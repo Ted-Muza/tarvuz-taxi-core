@@ -19,8 +19,9 @@ export function configureApp(app: NestExpressApplication): void {
   // веб-страницы панели: из папки web (рядом с кодом и в контейнере)
   const web = [join(__dirname, '..', 'web'), join(__dirname, '..', '..', 'web')].find((d) => existsSync(d));
   if (web) {
-    app.useStaticAssets(web, { prefix: '/panel/' });
-    app.use((req: { path: string }, res: { redirect(u: string): void }, next: () => void) => (req.path === '/' || req.path === '/panel' ? res.redirect('/panel/') : next()));
+    // /operator/ операторская, /admin/ управление; старые адреса ведут в операторскую
+    app.use((req: { path: string }, res: { redirect(u: string): void }, next: () => void) => (['/', '/panel', '/panel/', '/operator', '/panel/driver.html'].includes(req.path) ? res.redirect(req.path.endsWith('driver.html') ? '/operator/driver.html' : '/operator/') : req.path === '/admin' ? res.redirect('/admin/') : next()));
+    app.useStaticAssets(web, { prefix: '/' });
   }
   app.enableShutdownHooks();
 }

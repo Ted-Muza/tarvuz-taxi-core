@@ -1,11 +1,12 @@
 import { BadRequestException, Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
-import { activeTimeSurcharges, calculate, haversineM, tariffFromJson } from '../core';
+import { activeTimeSurcharges, calculate, tariffFromJson } from '../core';
 import { AuditService } from '../taxi/audit.service';
 import { Roles, Who } from '../auth/auth.guard';
 import { AuthService, Principal } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 import { DriversService } from '../taxi/drivers.service';
 import { OrdersService, normPhone } from '../taxi/orders.service';
+import { RoutingService } from '../taxi/routing.service';
 
 /** Запросы для панели оператора и администратора и для окна водителя. */
 @Controller()
@@ -16,6 +17,7 @@ export class PanelController {
     private readonly orders: OrdersService,
     private readonly drivers: DriversService,
     private readonly audit: AuditService,
+    private readonly routing: RoutingService,
   ) {}
 
   private service(who: Principal, q?: string | number): number {
@@ -32,8 +34,8 @@ export class PanelController {
     const id = this.service(who, serviceId);
     const services = (await this.db.query('SELECT id, name FROM services WHERE active AND ($1::int IS NULL OR id=$1) ORDER BY id', [who.serviceId])).rows;
     const groups = (await this.db.query('SELECT g.id, g.name, g.kind, t.code AS tariff, t.name AS tariff_name FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.service_id=$1 ORDER BY g.id', [id])).rows;
-    const attributes = (await this.db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 ORDER BY name', [id])).rows.map((a) => ({ name: a.name, amount: Number(a.amount), percent: Number(a.percent) }));
-    return { serviceId: id, services, groups, attributes };
+    const attributes = (await this.db.query('SELECT name, name_uz, amount, percent, requires_driver FROM attributes WHERE service_id=$1 AND active ORDER BY requires_driver, name', [id])).rows.map((a) => ({ name: a.name, nameUz: a.name_uz, amount: Number(a.amount), percent: Number(a.percent), requiresDriver: a.requires_driver }));
+    return { serviceId: id, services, groups, attributes, map: { pmtiles: process.env.MAP_PMTILES_URL ?? 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: [40.8087, 69.1988] } };
   }
 
   /** Примерная стоимость до создания заказа: по прямой между точками с поправкой на дороги, по тарифу группы и выбранным доплатам. */
@@ -47,9 +49,9 @@ export class PanelController {
     if (nums.some((n) => !Number.isFinite(n))) throw new BadRequestException('нужны координаты обеих точек');
     const attrs = (await this.db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, b.attributes ?? []])).rows.map((a) => ({ name: a.name, amount: Number(a.amount), percent: Number(a.percent) }));
     const tariff = tariffFromJson(g.params);
-    const km = (haversineM(nums[0], nums[1], nums[2], nums[3]) / 1000) * 1.3;
-    const receipt = calculate(tariff, { cityKm: km }, [...activeTimeSurcharges(tariff, new Date()), ...attrs]);
-    return { km: Math.round(km * 10) / 10, total: receipt.total, receipt };
+    const r = await this.routing.route({ lat: nums[0], lon: nums[1] }, { lat: nums[2], lon: nums[3] });
+    const receipt = calculate(tariff, { cityKm: r.km }, [...activeTimeSurcharges(tariff, new Date()), ...attrs]);
+    return { km: Math.round(r.km * 10) / 10, minutes: r.minutes, approx: r.approx, line: r.line, total: receipt.total, receipt };
   }
 
   /** Тарифы службы с параметрами: для страницы «Тарифы». */

@@ -7,6 +7,7 @@ import { ClientsService } from '../taxi/clients.service';
 import { ReportsService } from '../taxi/reports.service';
 import { DriversService } from '../taxi/drivers.service';
 import { CreateOrderDto, FinishDto, OrdersService } from '../taxi/orders.service';
+import { RoutingService } from '../taxi/routing.service';
 
 const int = (v: unknown, name: string): number => {
   const n = Number(v);
@@ -34,6 +35,7 @@ export class TaxiController {
     private readonly clients: ClientsService,
     private readonly reports: ReportsService,
     private readonly audit: AuditService,
+    private readonly routing: RoutingService,
   ) {}
 
   private async own(who: Principal, orderId: number) {
@@ -42,10 +44,16 @@ export class TaxiController {
 
   @Roles('operator', 'system')
   @Post('orders')
-  create(@Who() who: Principal, @Body() body: CreateOrderDto) {
+  async create(@Who() who: Principal, @Body() body: CreateOrderDto) {
     const serviceId = int(body?.serviceId ?? who.serviceId, 'serviceId');
     sameService(who, serviceId);
-    return this.orders.create({ ...body, serviceId, groupId: int(body?.groupId, 'groupId') }, who.kind === 'staff' ? who.id : undefined);
+    const a = body?.pickup, b = body?.destination;
+    let routeKm: number | undefined;
+    if (a?.lat != null && a?.lon != null && b?.lat != null && b?.lon != null && [a.lat, a.lon, b.lat, b.lon].every((n) => Number.isFinite(Number(n)))) {
+      const r = await this.routing.route({ lat: Number(a.lat), lon: Number(a.lon) }, { lat: Number(b.lat), lon: Number(b.lon) });
+      if (!r.approx) routeKm = r.km;
+    }
+    return this.orders.create({ ...body, routeKm, serviceId, groupId: int(body?.groupId, 'groupId') }, who.kind === 'staff' ? who.id : undefined);
   }
 
   @Roles('operator', 'partner')
