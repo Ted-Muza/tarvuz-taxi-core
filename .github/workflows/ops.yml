@@ -40,6 +40,7 @@ jobs:
           if [ "$ACTION" = check-https ]; then
             # проверка снаружи, из интернета: отвечает ли служба по https и годен ли сертификат
             curl -sS -m 20 -w '\nкод ответа: %{http_code}, проверка сертификата (0 значит успешно): %{ssl_verify_result}\n' "$PUBLIC_URL/api/v1/health" > out.txt 2>&1
+            curl -sS -m 20 -o /dev/null -D - "$PUBLIC_URL/panel/" 2>&1 | grep -i '^referrer-policy' >> out.txt || echo "заголовка referrer-policy нет" >> out.txt
             for u in /panel/ /panel/driver.html; do curl -sS -m 20 -o /dev/null -w "$u код ответа: %{http_code}, байт: %{size_download}\n" "$PUBLIC_URL$u" >> out.txt 2>&1; done
           elif [ "$ACTION" = deploy ]; then
             git archive --format=tar HEAD | $SSH deploy > out.txt 2>&1

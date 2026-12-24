@@ -24,6 +24,8 @@ case "$action" in
     # новый код приходит архивом через стандартный ввод; .env и копии не затрагиваются
     if [ "${OPS_DRY:-}" = 1 ]; then cat > /dev/null; echo "[проба] распаковка архива"; else tar -x --no-same-owner -C "$APP_DIR"; fi
     run docker compose up -d --build
+    # настройки Caddy читаются при запуске: после замены файла его надо перезапустить
+    run docker compose restart caddy
     for i in $(seq 1 30); do
       if [ "${OPS_DRY:-}" = 1 ]; then break; fi
       curl -fsS --max-time 3 http://127.0.0.1:3100/api/v1/health > /dev/null 2>&1 && break
