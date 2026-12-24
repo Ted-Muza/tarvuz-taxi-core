@@ -36,6 +36,9 @@ case "$action" in
   logs)
     run docker compose logs --tail 60 --no-log-prefix api
     ;;
+  logs-caddy)
+    run docker compose logs --tail 40 --no-log-prefix caddy
+    ;;
   backup-now)
     run docker compose run --rm -e ONCE=1 backup
     { ls -lh backups 2>/dev/null | tail -n 3; } || true
@@ -56,7 +59,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, logs, logs-caddy, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac
