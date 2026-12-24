@@ -60,8 +60,11 @@ export class TaxiController {
   /** Заказ «с бордюра»: водитель сам взял клиента на улице или продолжает закрытый по ошибке заказ. */
   @Roles('driver')
   @Post('orders/street')
-  street(@Who() who: Principal, @Body() b: { driverId?: number; lat?: number; lon?: number; text?: string; continueOf?: number }) {
-    return this.orders.street(driverOf(who, b?.driverId), b);
+  async street(@Who() who: Principal, @Body() b: { driverId?: number; lat?: number; lon?: number; text?: string; continueOf?: number }) {
+    // место посадки подписывается названием ближайшей улицы, если водитель его не указал
+    let text = b?.text;
+    if (!text && b?.continueOf == null && Number.isFinite(Number(b?.lat)) && Number.isFinite(Number(b?.lon))) text = (await this.routing.nearestStreet(Number(b.lat), Number(b.lon))) ?? undefined;
+    return this.orders.street(driverOf(who, b?.driverId), { ...b, text });
   }
 
   /** Журнал заказов за сутки. */

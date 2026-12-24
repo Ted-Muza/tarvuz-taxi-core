@@ -199,6 +199,8 @@ export class PanelController {
       group: rule?.group_name ?? null, commissionPercent: Number(rule?.percent ?? 0), commissionFixed: Number(rule?.fixed ?? 0), minBalance: Number(rule?.dispatch?.min_balance ?? -5000),
       position: d.lat == null ? null : { lat: d.lat, lon: d.lon }, order, offerLeftS, refuseLeftS, air, tariff,
       canContinue: last ? { id: Number(last.id), total: Number(last.total), finishedAt: last.finished_at } : null,
+      // для продолжения закрытого заказа: участки прежней поездки, с которых продолжается цена километра
+      continuesSegments: order?.continuesOrderId != null ? ((await this.db.query('SELECT meter FROM orders WHERE id=$1', [order.continuesOrderId])).rows[0]?.meter?.segments ?? []) : null,
       today: { orders: Number(today.n), total: Number(today.total) },
     };
   }
