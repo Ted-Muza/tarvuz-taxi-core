@@ -3,6 +3,7 @@
 #   scripts/add-ops-key.sh 'ssh-ed25519 AAAA... tarvuz-ops'
 set -euo pipefail
 key="${1:-}"
+if [ "$key" = "-" ]; then key="$(head -n 1 | tr -d '\r\n')"; fi
 # настоящий открытый ключ ed25519: 68 знаков после типа; пример с многоточием не проходит
 if ! printf '%s' "$key" | grep -qE '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [^ ]+)?$'; then
   echo "нужен настоящий открытый ключ целиком, одной строкой в одинарных кавычках (его печатает команда type ...tarvuz_ops.pub)" >&2
