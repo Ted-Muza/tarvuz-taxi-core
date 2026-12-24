@@ -31,10 +31,19 @@ jobs:
         env:
           ACTION: ${{ inputs.action }}
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          # открытая часть ключа age: ответ сервера шифруется, потому что журналы открытого репозитория видны всем
+          AGE_RECIPIENT: age1pdm7584g2del4974fdngezd5wr4gvrrzkk9394nhlvazha39qsps4pw7qt
         run: |
           SSH="ssh -i $HOME/.ssh/ops_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 root@$SERVER_HOST"
+          set +e
           if [ "$ACTION" = deploy ]; then
-            git archive --format=tar HEAD | $SSH deploy
+            git archive --format=tar HEAD | $SSH deploy > out.txt 2>&1
           else
-            $SSH "$ACTION"
+            $SSH "$ACTION" > out.txt 2>&1
           fi
+          code=$?
+          set -e
+          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq age > /dev/null
+          echo "действие: $ACTION, код выхода: $code"
+          age -r "$AGE_RECIPIENT" -a out.txt
+          exit $code
