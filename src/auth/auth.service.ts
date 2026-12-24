@@ -113,6 +113,13 @@ export class AuthService {
     return r.rows[0].id as number;
   }
 
+  /** Смена пароля сотрудника: сбрасывает блокировку и отзывает все прежние входы. */
+  async setStaffPassword(login: string, password: string) {
+    const r = await this.db.query('UPDATE staff SET password_hash=$2, failed_count=0, locked_until=NULL, token_version = token_version + 1 WHERE login=$1 RETURNING id', [login.trim().toLowerCase(), hashPassword(password)]);
+    if (!r.rows[0]) throw new Error(`сотрудника ${login} нет`);
+    return r.rows[0].id as number;
+  }
+
   async setDriverPassword(driverId: number, password: string) {
     // смена пароля отзывает все прежние входы водителя
     await this.db.query('UPDATE drivers SET password_hash=$2, failed_count=0, locked_until=NULL, token_version = token_version + 1 WHERE id=$1', [driverId, hashPassword(password)]);
