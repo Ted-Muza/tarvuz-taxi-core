@@ -153,8 +153,8 @@ $('go').onclick = async () => {
     token = j.token; sessionStorage.setItem('tt', token); $('pw').value = ''; start();
   } catch (e) { $('lerr').textContent = e.message; }
 };
-$('pw').onkeydown = (e) => e.key === 'Enter' && $('go').click();
-$('lg').onkeydown = (e) => e.key === 'Enter' && $('pw').focus();
+$('pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+$('lg').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('pw').focus(); });
 $('out').onclick = logout;
 function logout() { token = ''; sessionStorage.removeItem('tt'); clearInterval(timer); $('app').style.display = 'none'; $('login').style.display = 'block'; }
 
@@ -168,13 +168,13 @@ async function start() {
   $('adminTab').style.display = me.role === 'admin' ? '' : 'none';
   $('n-group').innerHTML = $('d-group').innerHTML = cat.groups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
   $('n-attrs').innerHTML = cat.attributes.map((a) => `<label><input type="checkbox" value="${esc(a.name)}">${esc(a.name)}${a.amount ? ' +' + a.amount : a.percent ? ' +' + a.percent + '%' : ''}</label>`).join('') || '<span class="hint">Доплат в справочнике нет</span>';
-  if (!map) {
+  if (!map && window.L) {
     map = L.map('map').setView([40.8087, 69.1988], 13);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
     layer = L.layerGroup().addTo(map);
     map.on('click', (e) => { if (!pickMode) return; (pickMode === 'A' ? (A = e.latlng) : (B = e.latlng)); pickMode = null; setPts(); draw(); });
   }
-  setTimeout(() => map.invalidateSize(), 50);
+  setTimeout(() => map && map.invalidateSize(), 50);
   await refresh(); clearInterval(timer); timer = setInterval(refresh, 3000);
   if (me.role === 'admin') loadStaff();
   $('r-date').value = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10); loadReport();
