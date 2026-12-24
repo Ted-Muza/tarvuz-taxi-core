@@ -9,7 +9,8 @@
     "start:dev": "ts-node src/main.ts",
     "test": "jest",
     "db:setup": "ts-node src/db/setup.ts",
-    "user:create": "ts-node src/db/create-user.ts"
+    "user:create": "ts-node src/db/create-user.ts",
+    "sessions:revoke-all": "ts-node src/db/revoke-all.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.0",
