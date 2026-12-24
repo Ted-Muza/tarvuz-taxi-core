@@ -39,6 +39,10 @@ case "$action" in
   logs-caddy)
     run docker compose logs --tail 40 --no-log-prefix caddy
     ;;
+  dump)
+    # копия базы в стандартный вывод (сжатая); её забирает рабочий процесс «Копия базы с сервера» и сразу шифрует
+    if [ "${OPS_DRY:-}" = 1 ]; then echo "[проба] scripts/dump-for-backup.sh"; else exec scripts/dump-for-backup.sh; fi
+    ;;
   backup-now)
     run docker compose run --rm -e ONCE=1 backup
     { ls -lh backups 2>/dev/null | tail -n 3; } || true
@@ -59,7 +63,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, logs-caddy, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, logs, logs-caddy, dump, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac

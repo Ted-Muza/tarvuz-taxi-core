@@ -1,0 +1,53 @@
+name: Копия базы с сервера
+# Каждые 6 часов забирает копию базы с сервера и сохраняет её В ЗАШИФРОВАННОМ виде вне сервера.
+# У сервера нет доступа к этим копиям: удалить или испортить их с него нельзя.
+# ВРЕМЕННАЯ мера на время испытаний: пока в базе нет настоящих клиентов и водителей. Перед запуском в работу копии
+# должны лежать на отдельном сервере в Узбекистане (docs/INCIDENT.md), а не в GitHub.
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+concurrency: server-backup
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ключ и отпечаток сервера
+        env:
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_HOST_KEY: ${{ secrets.SERVER_HOST_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/ops_key
+          chmod 600 ~/.ssh/ops_key
+          printf '%s\n' "$SERVER_HOST_KEY" > ~/.ssh/known_hosts
+      - name: Забрать копию и проверить
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+        run: |
+          ssh -i "$HOME/.ssh/ops_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 root@"$SERVER_HOST" dump > dump.sql.gz
+          gzip -t dump.sql.gz
+          tables=$(gzip -dc dump.sql.gz | grep -c '^CREATE TABLE' || true)
+          echo "размер копии: $(stat -c %s dump.sql.gz) байт, таблиц: $tables"
+          [ "$tables" -ge 5 ] || { echo "в копии нет таблиц, не сохраняю"; exit 1; }
+      - name: Зашифровать
+        run: |
+          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq age > /dev/null
+          age -R ops/backup-recipients.txt -o backup.age dump.sql.gz
+          rm -f dump.sql.gz
+          new=$(stat -c %s backup.age)
+          # копия вдвое меньше предыдущей: возможно, данные на сервере стёрты; не сохраняем, предыдущие остаются
+          prev=$(curl -fsS -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts?per_page=1" | python3 -c "import sys,json; a=json.load(sys.stdin)['artifacts']; print(a[0]['size_in_bytes'] if a else 0)")
+          echo "зашифрованная копия: $new байт, предыдущая: $prev"
+          if [ "$prev" -gt 0 ] && [ $((new * 2)) -lt "$prev" ]; then echo "копия вдвое меньше предыдущей, нужна проверка человеком"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarvuz-taxi-db-${{ github.run_number }}
+          path: backup.age
+          retention-days: 90
+          if-no-files-found: error
