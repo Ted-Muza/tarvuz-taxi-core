@@ -26,7 +26,7 @@ describeDb('вход по ролям и мгновенные сообщения'
   const sockets: Socket[] = [];
   const A = { text: 'Больница', lat: 40.8, lon: 69.2 };
   const as = (who: string) => ({ Authorization: `Bearer ${tok[who]}` });
-  const body = () => ({ groupId, clientPhone: '+998501536507', pickup: A, destination: { text: 'Базар', lat: 40.81, lon: 69.2 } });
+  const body = () => ({ groupId, clientPhone: '+998900000001', pickup: A, destination: { text: 'Базар', lat: 40.81, lon: 69.2 } });
 
   const connect = (who: string) =>
     new Promise<Socket>((resolve, reject) => {
@@ -98,8 +98,8 @@ describeDb('вход по ролям и мгновенные сообщения'
     await http.get('/api/v1/orders/active').expect(401);
     await http.get('/api/v1/tariffs').expect(401);
     await http.get('/api/v1/orders/active').set('Authorization', 'Bearer garbage').expect(401);
-    await http.get('/api/v1/clients/card?phone=501536507').set('x-api-key', 'wrong-key-wrong-key-wrong-key-00').expect(401);
-    await http.get('/api/v1/clients/card?phone=501536507').set('x-api-key', process.env.API_KEY!).expect(200);
+    await http.get('/api/v1/clients/card?phone=900000001').set('x-api-key', 'wrong-key-wrong-key-wrong-key-00').expect(401);
+    await http.get('/api/v1/clients/card?phone=900000001').set('x-api-key', process.env.API_KEY!).expect(200);
   });
 
   it('роли: водитель не создаёт заказы, оператор не ведёт поездку и не видит чужую службу', async () => {

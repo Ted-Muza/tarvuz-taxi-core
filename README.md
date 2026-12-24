@@ -37,7 +37,7 @@ npm run build && npm start
 
 ```
 curl -X POST localhost:3100/api/v1/orders -H "content-type: application/json" -H "authorization: Bearer $TOKEN" \
-  -d '{"groupId":1,"clientPhone":"+998501536507","clientName":"Шахзод",
+  -d '{"groupId":1,"clientPhone":"+998900000001","clientName":"Шахзод",
        "pickup":{"text":"Больница","lat":40.80,"lon":69.20},
        "destination":{"text":"Ачамайли катеж","lat":40.82,"lon":69.20},"attributes":["Клиент с багажом"]}'
 ```

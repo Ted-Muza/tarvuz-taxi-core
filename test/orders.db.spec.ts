@@ -37,7 +37,7 @@ describeDb('заказы на базе данных', () => {
     }
     return id;
   };
-  const order = (extra: object = {}) => orders.create({ serviceId, groupId, clientPhone: '50 153 65 07', clientName: 'Шахзод', pickup: A, destination: B, ...extra });
+  const order = (extra: object = {}) => orders.create({ serviceId, groupId, clientPhone: '90 000 00 01', clientName: 'Шахзод', pickup: A, destination: B, ...extra });
   const at = (id: number, when: string) => db.query('UPDATE orders SET created_at=$2 WHERE id=$1', [id, when]);
   const driver = async (id: number) => (await db.query('SELECT balance, busy_order_id FROM drivers WHERE id=$1', [id])).rows[0];
   const drive = async (id: number, d: number, km: number, finish: object = {}) => {
@@ -63,7 +63,7 @@ describeDb('заказы на базе данных', () => {
     const o = await order({ attributes: ['Клиент с багажом'] });
     expect(o.state).toBe(State.OFFERED);
     expect(o.driver?.id).toBe(near);
-    expect(o.client).toEqual({ phone: '+998501536507', name: 'Шахзод' });
+    expect(o.client).toEqual({ phone: '+998900000001', name: 'Шахзод' });
     expect(o.estimate).toBeGreaterThan(5000);
     await at(o.id, DAY);
 
@@ -163,7 +163,7 @@ describeDb('заказы на базе данных', () => {
   });
 
   it('карточка звонящего: счётчики, частый маршрут, история, последние адреса', async () => {
-    expect(await clients.card('501536507')).toEqual({ known: false, phone: '+998501536507' });
+    expect(await clients.card('900000001')).toEqual({ known: false, phone: '+998900000001' });
     for (let i = 0; i < 2; i++) {
       const o = await order({ contactPhone: '90 000 00 00', passenger: 'Мама' });
       await at(o.id, DAY);
@@ -171,7 +171,7 @@ describeDb('заказы на базе данных', () => {
     }
     const c = await order({ pickup: { text: 'Базар', lat: 40.8, lon: 69.2 }, destination: undefined });
     await orders.cancel(c.id, Actor.OPERATOR, 'нет машин');
-    const card: any = await clients.card('+998 50 153-65-07');
+    const card: any = await clients.card('+998 90 000-00-01');
     expect(card).toMatchObject({ known: true, name: 'Шахзод', category: 'normal', orders: { done: 2, cancelled: 1, noShow: 0, fromPhone: 3, fromApp: 0 }, activeOrder: null });
     expect(card.frequentRoute).toEqual({ pickup: 'Больница', destination: 'Ачамайли катеж', times: 2 });
     expect(card.lastAddresses[0]).toBe('Базар');
