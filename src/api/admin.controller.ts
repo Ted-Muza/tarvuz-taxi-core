@@ -310,12 +310,12 @@ export class AdminController {
   /** Путь по дорогам между двумя точками: длина, время, линия и повороты. Для оператора и для навигатора водителя. */
   @Roles('operator', 'partner', 'driver', 'system')
   @Get('route')
-  route(@Query('from') from: string, @Query('to') to: string, @Query('steps') steps?: string) {
+  route(@Query('from') from: string, @Query('to') to: string, @Query('steps') steps?: string, @Query('lang') lang?: string) {
     const p = (v: string, n: string) => {
       const [lat, lon] = String(v ?? '').split(',').map(Number);
       if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) throw new BadRequestException(`${n}: нужны широта и долгота через запятую`);
       return { lat, lon };
     };
-    return this.routing.route(p(from, 'from'), p(to, 'to'), steps === '1');
+    return this.routing.route(p(from, 'from'), p(to, 'to'), steps === '1', lang === 'uz' ? 'uz' : 'ru');
   }
 }

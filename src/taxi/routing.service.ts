@@ -12,6 +12,9 @@ export interface Route {
   approx: boolean;
 }
 
+const TURN_UZ: Record<string, string> = {
+  left: 'chapga', right: 'o‘ngga', 'slight left': 'chaproqqa', 'slight right': 'o‘ngroqqa', 'sharp left': 'keskin chapga', 'sharp right': 'keskin o‘ngga', straight: 'to‘g‘riga', uturn: 'orqaga qayrilish',
+};
 const TURN: Record<string, string> = {
   left: 'налево', right: 'направо', 'slight left': 'левее', 'slight right': 'правее', 'sharp left': 'резко налево', 'sharp right': 'резко направо', straight: 'прямо', uturn: 'разворот',
 };
@@ -22,12 +25,12 @@ export class RoutingService {
   private readonly cache = new Map<string, { at: number; route: Route }>();
   private downUntil = 0;
 
-  async route(a: { lat: number; lon: number }, b: { lat: number; lon: number }, steps = false): Promise<Route> {
+  async route(a: { lat: number; lon: number }, b: { lat: number; lon: number }, steps = false, lang: 'ru' | 'uz' = 'ru'): Promise<Route> {
     const straight = haversineM(a.lat, a.lon, b.lat, b.lon) / 1000;
     const fallback: Route = { km: Math.round(straight * 1.3 * 100) / 100, minutes: Math.max(1, Math.round((straight * 1.3) / 0.5)), line: [[a.lat, a.lon], [b.lat, b.lon]], steps: [], approx: true };
     const base = process.env.OSRM_URL;
     if (!base || process.env.NODE_ENV === 'test' || Date.now() < this.downUntil || straight > 400) return fallback;
-    const key = [a.lat, a.lon, b.lat, b.lon].map((n) => n.toFixed(4)).join(',') + (steps ? 's' : '');
+    const key = [a.lat, a.lon, b.lat, b.lon].map((n) => n.toFixed(4)).join(',') + (steps ? 's' + lang : '');
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < 3600e3) return hit.route;
     try {
@@ -44,7 +47,7 @@ export class RoutingService {
         line: (rt.geometry?.coordinates ?? []).map((c: [number, number]) => [c[1], c[0]]),
         steps: steps
           ? (rt.legs?.[0]?.steps ?? []).filter((s: any) => s.maneuver?.type !== 'depart').map((s: any) => ({
-              text: s.maneuver?.type === 'arrive' ? 'прибытие' : `${TURN[s.maneuver?.modifier] ?? 'прямо'}${s.name ? `, ${s.name}` : ''}`,
+              text: s.maneuver?.type === 'arrive' ? (lang === 'uz' ? 'yetib keldingiz' : 'прибытие') : `${(lang === 'uz' ? TURN_UZ : TURN)[s.maneuver?.modifier] ?? (lang === 'uz' ? 'to‘g‘riga' : 'прямо')}${s.name ? `, ${s.name}` : ''}`,
               m: Math.round(s.distance), lat: s.maneuver.location[1], lon: s.maneuver.location[0],
             }))
           : [],
