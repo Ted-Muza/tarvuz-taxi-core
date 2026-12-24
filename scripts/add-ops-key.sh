@@ -3,10 +3,11 @@
 #   scripts/add-ops-key.sh 'ssh-ed25519 AAAA... tarvuz-ops'
 set -euo pipefail
 key="${1:-}"
-case "$key" in
-  ssh-ed25519\ AAAA*) ;;
-  *) echo "нужен открытый ключ целиком в одинарных кавычках: ssh-ed25519 AAAA... имя" >&2; exit 2 ;;
-esac
+# настоящий открытый ключ ed25519: 68 знаков после типа; пример с многоточием не проходит
+if ! printf '%s' "$key" | grep -qE '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}( [^ ]+)?$'; then
+  echo "нужен настоящий открытый ключ целиком, одной строкой в одинарных кавычках (его печатает команда type ...tarvuz_ops.pub)" >&2
+  exit 2
+fi
 case "$key" in *$'\n'*|*\"*|*\'*) echo "в ключе не должно быть переводов строк и кавычек" >&2; exit 2 ;; esac
 app="$(cd "$(dirname "$0")/.." && pwd)"
 file="${AUTH_FILE:-/root/.ssh/authorized_keys}"
