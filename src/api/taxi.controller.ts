@@ -197,9 +197,9 @@ export class TaxiController {
 
   @Roles('driver')
   @Post('drivers/:id/position')
-  position(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { lat: number; lon: number }) {
+  position(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { lat: number; lon: number; t?: number }) {
     selfOnly(who, id);
-    return this.drivers.position(id, Number(b?.lat), Number(b?.lon));
+    return this.drivers.position(id, Number(b?.lat), Number(b?.lon), b?.t == null ? undefined : Number(b.t));
   }
 
   @Roles('driver', 'operator')
@@ -233,6 +233,42 @@ export class TaxiController {
     const id = int(serviceId ?? who.serviceId, 'serviceId');
     sameService(who, id);
     return this.reports.daily(id, date);
+  }
+
+  /** День водителя: часы на линии, километры с клиентом и без, скорость, заказы, маршрут за день. Водитель видит только свой. */
+  @Roles('driver', 'operator', 'partner')
+  @Get('reports/driver-day')
+  async driverDay(@Who() who: Principal, @Query('driverId') driverId?: string, @Query('date') date?: string) {
+    const id = who.kind === 'driver' ? who.id : int(driverId, 'driverId');
+    if (who.kind !== 'driver') sameService(who, await this.drivers.serviceOf(id));
+    return this.reports.driverDay(id, date);
+  }
+
+  /** Все водители за день одной таблицей. */
+  @Roles('operator', 'partner')
+  @Get('reports/drivers')
+  driversDay(@Who() who: Principal, @Query('serviceId') serviceId?: string, @Query('date') date?: string) {
+    const id = int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return this.reports.driversDay(id, date);
+  }
+
+  /** Операторы за день: сколько заказов принял, отменил и назначил вручную каждый. */
+  @Roles('partner')
+  @Get('reports/operators')
+  operatorsDay(@Who() who: Principal, @Query('serviceId') serviceId?: string, @Query('date') date?: string) {
+    const id = int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return this.reports.operatorsDay(id, date);
+  }
+
+  /** Лицензии: у кого не указана, истекла или скоро истекает. */
+  @Roles('operator', 'partner')
+  @Get('reports/licences')
+  licences(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
+    const id = int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return this.reports.licences(id);
   }
 
   /** Касса по сотрудникам и общий долг перед водителями: только владелец службы и администратор. */

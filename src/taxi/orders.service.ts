@@ -5,6 +5,7 @@ import {
 } from '../core';
 import { Db, DbService } from '../db/db.service';
 import { Notifier } from '../realtime/notifier';
+import { savePositions } from './positions';
 
 export interface CreateOrderDto {
   serviceId: number;
@@ -203,10 +204,17 @@ export class OrdersService {
       this.own(o, driverId);
       if (o.state !== State.IN_TRIP) throw new ConflictException('трек принимается только во время поездки');
       await this.appendTrack(db, orderId, points);
+      await this.history(db, driverId, orderId, points);
       const last = points[points.length - 1];
       if (last) await db.query('UPDATE drivers SET lat=$2, lon=$3, seen_at=now() WHERE id=$1', [driverId, last[1], last[2]]);
     });
     return { ok: true, received: points.length };
+  }
+
+  /** Точки поездки попадают и в историю дня водителя: только точные и не подменённые. */
+  private history(db: Db, driverId: number, orderId: number, points: Packed[]) {
+    const good = points.filter((p) => (p[3] ?? 0) <= 30 && p[4] !== 1).map((p) => ({ t: p[0], lat: p[1], lon: p[2] }));
+    return savePositions(db, driverId, good, 'with_client', orderId);
   }
 
   private async appendTrack(db: Db, orderId: number, points: Packed[]) {
@@ -231,6 +239,7 @@ export class OrdersService {
     return this.act(orderId, async (db, o) => {
       this.own(o, driverId);
       await this.appendTrack(db, orderId, pack(last));
+      await this.history(db, driverId, orderId, pack(last));
       const stored = ((await db.query('SELECT points FROM tracks WHERE order_id=$1', [orderId])).rows[0]?.points ?? []) as Packed[];
       const fixes = unpack(stored);
       const tariff = await this.tariff(db, o.tariff_id);
@@ -472,7 +481,9 @@ export class OrdersService {
     for (const id of row.refused_by as number[]) order.refusedBy.add(id);
     const ev = order.move(to, actor, Date.now() / 1000, { reason: opts.reason, driverId: opts.driverId });
     await db.query('UPDATE orders SET state=$2, driver_id=$3, refused_by=$4 WHERE id=$1', [orderId, order.state, order.driverId ?? null, [...order.refusedBy]]);
-    await db.query('INSERT INTO order_events (order_id, actor, actor_id, from_state, to_state, reason) VALUES ($1,$2,$3,$4,$5,$6)', [orderId, actor, opts.actorId ?? null, ev.from, ev.to, opts.reason ?? null]);
+    // водитель, которого касается событие: новый при предложении и назначении, прежний при отказе и снятии
+    const eventDriver = order.driverId ?? row.driver_id ?? null;
+    await db.query('INSERT INTO order_events (order_id, actor, actor_id, from_state, to_state, reason, driver_id) VALUES ($1,$2,$3,$4,$5,$6,$7)', [orderId, actor, opts.actorId ?? null, ev.from, ev.to, opts.reason ?? null, eventDriver]);
   }
 
   /**

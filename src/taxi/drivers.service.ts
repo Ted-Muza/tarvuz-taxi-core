@@ -1,13 +1,18 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
+import { modeOf, savePositions } from './positions';
 
 @Injectable()
 export class DriversService {
   constructor(private readonly db: DbService) {}
 
+  /**
+   * Выход на линию и уход с неё. Каждый выход открывает смену, уход закрывает: по сменам считаются часы на линии.
+   * Лицензия проверяется, только если это включено в настройках службы (enforce_licence): тогда
+   * без номера лицензии или с истёкшим сроком на линию не выйти. По умолчанию проверка только в отчёте.
+   */
   async setOnline(driverId: number, online: boolean) {
     if (online) {
-      // закон обязывает службу проверять лицензию исполнителя: с истёкшей лицензией на линию не выйти
       const d = (
         await this.db.query(
           `SELECT d.licence_no, d.licence_until < (now() AT TIME ZONE 'Asia/Tashkent')::date AS expired, s.settings
@@ -15,18 +20,45 @@ export class DriversService {
           [driverId],
         )
       ).rows[0];
-      if (d?.expired) throw new ConflictException('срок лицензии истёк: обновите лицензию и сообщите оператору');
-      if (d && d.settings?.require_licence && !d.licence_no) throw new ConflictException('в карточке водителя не указана лицензия');
+      if (d?.settings?.enforce_licence) {
+        if (d.expired) throw new ConflictException('срок лицензии истёк: обновите лицензию и сообщите оператору');
+        if (!d.licence_no) throw new ConflictException('в карточке водителя не указана лицензия');
+      }
     }
     const r = await this.db.query('UPDATE drivers SET online=$2, seen_at=now() WHERE id=$1 AND active RETURNING id, service_id, online', [driverId, online]);
     if (!r.rows[0]) throw new NotFoundException('водитель не найден');
+    if (online) await this.db.query('INSERT INTO driver_sessions (driver_id) VALUES ($1) ON CONFLICT (driver_id) WHERE ended_at IS NULL DO NOTHING', [driverId]);
+    else await this.db.query(`UPDATE driver_sessions SET ended_at = now(), end_reason = 'driver' WHERE driver_id=$1 AND ended_at IS NULL`, [driverId]);
     return r.rows[0] as { id: number; service_id: number; online: boolean };
   }
 
-  async position(driverId: number, lat: number, lon: number) {
+  /**
+   * Свободный водитель, от которого давно нет связи, снимается с линии, а его смена закрывается временем
+   * последней связи. Иначе в отчёте он «работал» бы всю ночь с выключенным телефоном.
+   */
+  async closeLostSessions(minutes = 30): Promise<number> {
+    const r = await this.db.query(
+      `WITH lost AS (UPDATE drivers SET online = false WHERE online AND busy_order_id IS NULL AND seen_at < now() - make_interval(mins => $1) RETURNING id, seen_at)
+       UPDATE driver_sessions s SET ended_at = GREATEST(lost.seen_at, s.started_at), end_reason = 'lost' FROM lost WHERE s.driver_id = lost.id AND s.ended_at IS NULL`,
+      [minutes],
+    );
+    return r.rowCount ?? 0;
+  }
+
+  /**
+   * Текущее положение водителя. Оно же дописывается в историю дня с отметкой, чем он занят.
+   * t — время точки на телефоне (секунды): нужно, когда точки досылаются после обрыва связи.
+   */
+  async position(driverId: number, lat: number, lon: number, t?: number) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new BadRequestException('неверные координаты');
-    const r = await this.db.query('UPDATE drivers SET lat=$2, lon=$3, seen_at=now() WHERE id=$1 AND active', [driverId, lat, lon]);
-    if (!r.rowCount) throw new NotFoundException('водитель не найден');
+    const d = (await this.db.query('SELECT d.busy_order_id, o.state FROM drivers d LEFT JOIN orders o ON o.id = d.busy_order_id WHERE d.id=$1 AND d.active', [driverId])).rows[0];
+    if (!d) throw new NotFoundException('водитель не найден');
+    const now = Date.now() / 1000;
+    const at = typeof t === 'number' && Number.isFinite(t) && t > now - 86400 && t < now + 300 ? t : now;
+    if (at >= now - 60) await this.db.query('UPDATE drivers SET lat=$2, lon=$3, seen_at=now() WHERE id=$1', [driverId, lat, lon]);
+    else await this.db.query('UPDATE drivers SET seen_at=now() WHERE id=$1', [driverId]); // досланная старая точка не двигает машину на карте
+    const mode = modeOf(d.state);
+    await savePositions(this.db, driverId, [{ t: at, lat, lon }], mode, mode === 'free' ? null : Number(d.busy_order_id));
     return { ok: true };
   }
 

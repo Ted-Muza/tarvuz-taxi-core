@@ -3,6 +3,7 @@ import { OnGatewayConnection, WebSocketGateway, WebSocketServer } from '@nestjs/
 import type { Server, Socket } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
+import { DriversService } from '../taxi/drivers.service';
 import { OrdersService } from '../taxi/orders.service';
 import { Notifier } from './notifier';
 
@@ -14,12 +15,14 @@ import { Notifier } from './notifier';
 export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnModuleDestroy {
   @WebSocketServer() server!: Server;
   private sweep?: NodeJS.Timeout;
+  private lost?: NodeJS.Timeout;
 
   constructor(
     private readonly auth: AuthService,
     private readonly db: DbService,
     private readonly notifier: Notifier,
     private readonly orders: OrdersService,
+    private readonly drivers: DriversService,
   ) {}
 
   onModuleInit() {
@@ -32,11 +35,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
     if (process.env.OFFER_SWEEP !== 'off') {
       this.sweep = setInterval(() => this.orders.expireOffers().catch(() => undefined), 3000);
       this.sweep.unref();
+      // раз в минуту: свободные водители без связи дольше 30 минут снимаются с линии
+      this.lost = setInterval(() => this.drivers.closeLostSessions().catch(() => undefined), 60_000);
+      this.lost.unref();
     }
   }
 
   onModuleDestroy() {
     if (this.sweep) clearInterval(this.sweep);
+    if (this.lost) clearInterval(this.lost);
   }
 
   async handleConnection(socket: Socket) {

@@ -389,12 +389,76 @@ describeDb('заказы на базе данных', () => {
     expect(r.cancelReasons).toEqual([{ by: 'operator', reason: 'Нет машин', count: 1 }]);
   });
 
-  it('с истёкшей лицензией на линию не выйти', async () => {
+  it('лицензия по умолчанию не мешает работать и видна в отчёте; при включённой проверке на линию не выйти', async () => {
     await drivers.setOnline(near, false);
-    await db.query(`UPDATE drivers SET licence_no = 'L-1', licence_until = current_date - 1 WHERE id=$1`, [near]);
-    await expect(drivers.setOnline(near, true)).rejects.toThrow(/срок лицензии истёк/);
-    await db.query(`UPDATE drivers SET licence_until = current_date + 30 WHERE id=$1`, [near]);
+    await db.query(`UPDATE drivers SET licence_no = 'L-1', licence_until = current_date - 2 WHERE id=$1`, [near]);
     expect((await drivers.setOnline(near, true)).online).toBe(true);
+    const lic = await reports.licences(serviceId);
+    expect(lic.attention).toEqual(expect.arrayContaining([expect.objectContaining({ id: near, status: 'истекла' }), expect.objectContaining({ id: far, status: 'не указана' })]));
+    await db.query(`UPDATE services SET settings = '{"enforce_licence": true}' WHERE id=$1`, [serviceId]);
+    await expect(drivers.setOnline(near, true)).rejects.toThrow(/срок лицензии истёк/);
+    await expect(drivers.setOnline(far, true)).rejects.toThrow(/не указана лицензия/);
+    await db.query(`UPDATE services SET settings = '{}' WHERE id=$1`, [serviceId]);
+  });
+
+  it('день водителя: часы на линии, километры свободным, к клиенту и с клиентом, скорость, принятые и пропущенные заказы, маршрут', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const tashkentDay = (t: number) => new Date((t + 5 * 3600) * 1000).toISOString().slice(0, 10);
+    if (tashkentDay(now - 1800) !== tashkentDay(now)) return; // первые полчаса суток по Ташкенту: день ещё не набрал данных
+    await db.query(`UPDATE driver_sessions SET started_at = now() - interval '30 minutes' WHERE driver_id=$1`, [near]);
+    await db.query('DELETE FROM driver_positions WHERE driver_id=$1', [near]);
+    const step = (i: number) => A.lat + (i * 100) / 111195;
+    for (let i = 0; i < 10; i++) await drivers.position(near, step(i), A.lon, now - 900 + i * 10); // свободная езда: 9 участков по 100 м
+    const o = await order();
+    await at(o.id, DAY);
+    await orders.accept(o.id, near);
+    for (let i = 0; i < 5; i++) await drivers.position(near, step(i), A.lon, now - 600 + i * 10); // к клиенту: 4 участка по 100 м (после перерыва в связи)
+    await orders.arrived(o.id, near);
+    await orders.start(o.id, near);
+    await orders.addTrack(o.id, near, track(3)); // с клиентом: 3 км
+    await orders.finish(o.id, near, {});
+    await db.query('UPDATE drivers SET lat=$2, lon=$3 WHERE id=$1', [near, A.lat, A.lon]); // после поездки он в 3 км: возвращаем к адресу
+    const o2 = await order({ clientPhone: '+998901112233' }); // второй заказ водитель пропустил
+    expect(o2.driver?.id).toBe(near);
+    await db.query(`UPDATE orders SET offered_at = now() - interval '1 minute' WHERE id=$1`, [o2.id]);
+    await orders.expireOffers();
+    await orders.refuse(o2.id, far); // а следующий водитель отказался
+
+    const r = await reports.driverDay(near);
+    expect(r.online.hours).toBe(0.5);
+    expect(r.orders).toEqual({ offered: 2, accepted: 1, refused: 0, missed: 1, done: 1, noShow: 0, acceptedPercent: 50 });
+    expect(r.money).toEqual({ total: 14500, commission: 1450, tax: 0 });
+    expect(r.distanceKm).toEqual({ total: 4.3, withClient: 3, toClient: 0.4, free: 0.9 });
+    expect(r.timeMin).toEqual({ withClient: 5, toClient: 1, waiting: 0, free: 2 });
+    expect(r.speedKmh).toMatchObject({ max: 36, avgMoving: 36, over90Points: 0 });
+    expect(r.route).toHaveLength(10 + 5 + 61);
+    expect(r.route[0].mode).toBe('free');
+    expect(r.route[r.route.length - 1]).toMatchObject({ mode: 'with_client', orderId: o.id });
+    expect((await reports.driverDay(far)).orders).toMatchObject({ offered: 1, refused: 1, missed: 0 });
+  });
+
+  it('водитель без связи 30 минут снимается с линии, смена закрывается временем последней связи', async () => {
+    await db.query(`UPDATE drivers SET seen_at = now() - interval '40 minutes' WHERE id=$1`, [far]);
+    await db.query(`UPDATE driver_sessions SET started_at = now() - interval '3 hours' WHERE driver_id=$1`, [far]);
+    expect(await drivers.closeLostSessions()).toBe(1);
+    const s = (await db.query(`SELECT end_reason, ended_at < now() - interval '39 minutes' AS early FROM driver_sessions WHERE driver_id=$1`, [far])).rows[0];
+    expect(s).toEqual({ end_reason: 'lost', early: true });
+    expect((await db.query('SELECT online FROM drivers WHERE id=$1', [far])).rows[0].online).toBe(false);
+    await drivers.setOnline(far, true); // вернулся: новая смена
+    expect((await db.query('SELECT count(*) AS n FROM driver_sessions WHERE driver_id=$1', [far])).rows[0].n).toBe('2');
+  });
+
+  it('сводка по водителям и по операторам за день', async () => {
+    const staff = (await db.query(`INSERT INTO staff (login, password_hash, role, service_id, full_name) VALUES ('oper2', 'x', 'operator', $1, 'Оператор') ON CONFLICT (login) DO UPDATE SET login = EXCLUDED.login RETURNING id`, [serviceId])).rows[0].id;
+    const o = await orders.create({ serviceId, groupId, clientPhone: '+998901112244', pickup: A, destination: B }, staff);
+    await drive(o.id, near, 3);
+    const c = await orders.create({ serviceId, groupId, clientPhone: '+998901112255', pickup: A, destination: B }, staff);
+    await orders.cancel(c.id, Actor.OPERATOR, 'Нет машин', staff);
+    const dr = await reports.driversDay(serviceId);
+    expect(dr.drivers[0]).toMatchObject({ id: near, done: 1, offered: 2, accepted: 1, refused: 0, missed: 0 });
+    expect(dr.drivers).toHaveLength(2);
+    const ops = await reports.operatorsDay(serviceId);
+    expect(ops.operators).toEqual([expect.objectContaining({ login: 'oper2', created: 2, cancelled: 1, assignedByHand: 0 })]);
   });
 
   it('отзыв клиента: один на заказ, без правок, рейтинг водителя пересчитывается', async () => {
