@@ -60,6 +60,10 @@ case "$action" in
     echo "--- конец журнала:"; tail -n 12 mapdata/build.log 2>/dev/null | cut -c1-300 || true
     ls -la mapdata 2>/dev/null || true
     run docker compose --profile map ps
+    echo "--- проверка маршрута (Бука, две точки):"
+    docker compose exec -T api node -e "fetch('http://osrm:5000/route/v1/driving/69.1988,40.8087;69.2188,40.8387?overview=false').then(r=>r.json()).then(j=>console.log(j.code, j.routes&&j.routes[0]&&(j.routes[0].distance+' м, '+Math.round(j.routes[0].duration)+' с'))).catch(e=>console.log('маршруты не отвечают:', e.message))" 2>&1 | tail -n 2
+    echo "--- проверка плиток:"
+    docker compose exec -T api node -e "fetch('http://tiles:8080/styles.json').then(r=>r.json()).then(j=>console.log('стили:', j.map(s=>s.id).join(', '))).catch(e=>console.log('плитки не отвечают:', e.message))" 2>&1 | tail -n 2
     df -h / | tail -1
     free -m | sed -n 2p
     ;;
