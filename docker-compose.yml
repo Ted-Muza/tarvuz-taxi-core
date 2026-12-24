@@ -44,7 +44,7 @@ services:
     environment:
       PGPASSWORD: ${DB_PASSWORD}
     volumes:
-      - ./backups:/backups
+      - ./backups:/backups:z
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
