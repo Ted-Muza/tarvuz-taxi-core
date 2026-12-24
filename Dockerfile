@@ -12,6 +12,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/db ./db
 COPY --from=build --chown=node:node /app/seed ./seed
+COPY --from=build --chown=node:node /app/web ./web
 COPY --from=build --chown=node:node /app/package.json ./
 USER node
 EXPOSE 3100

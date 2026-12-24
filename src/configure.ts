@@ -1,4 +1,6 @@
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { existsSync } from 'fs';
+import { join } from 'path';
 
 /** Общая настройка HTTP для сервера и для тестов, чтобы они вели себя одинаково. */
 export function configureApp(app: NestExpressApplication): void {
@@ -14,5 +16,11 @@ export function configureApp(app: NestExpressApplication): void {
   });
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (origins.length) app.enableCors({ origin: origins });
+  // веб-страницы панели: из папки web (рядом с кодом и в контейнере)
+  const web = [join(__dirname, '..', 'web'), join(__dirname, '..', '..', 'web')].find((d) => existsSync(d));
+  if (web) {
+    app.useStaticAssets(web, { prefix: '/panel/' });
+    app.use((req: { path: string }, res: { redirect(u: string): void }, next: () => void) => (req.path === '/' || req.path === '/panel' ? res.redirect('/panel/') : next()));
+  }
   app.enableShutdownHooks();
 }

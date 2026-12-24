@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarvuz Taxi — панель</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--line:#e3e6ea;--text:#1c2430;--mute:#6b7685;--green:#17a05d;--red:#d8453b;--amber:#e8a317;--blue:#2d6cdf;--dark:#16212e}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
+button,input,select,textarea{font:inherit}
+input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+textarea{resize:vertical}
+label{display:block;font-size:12px;color:var(--mute);margin:10px 0 3px}
+button{border:0;border-radius:8px;padding:8px 14px;background:var(--blue);color:#fff;cursor:pointer}
+button.sec{background:#e9edf3;color:var(--text)}
+button.red{background:var(--red)}
+button.green{background:var(--green)}
+button:disabled{opacity:.5;cursor:default}
+#login{max-width:340px;margin:12vh auto;background:var(--card);padding:26px;border-radius:14px;box-shadow:0 4px 24px #0001}
+#login h1{margin:0 0 4px;font-size:22px}
+#app{display:none;height:100vh;grid-template-columns:minmax(0,1fr) 460px;grid-template-rows:48px minmax(0,1fr)}
+header{grid-column:1/3;background:var(--dark);color:#fff;display:flex;align-items:center;gap:16px;padding:0 16px}
+header b{font-size:16px}
+header .sp{flex:1}
+header span.s{font-size:12px;opacity:.75}
+#map{height:100%;min-height:300px}
+#side{background:var(--card);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+nav{display:flex;border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{background:none;color:var(--mute);border-radius:0;padding:12px 14px;border-bottom:2px solid transparent;white-space:nowrap}
+nav button.on{color:var(--text);border-bottom-color:var(--blue);font-weight:600}
+.tab{display:none;padding:14px;overflow:auto;flex:1;min-height:0}
+.tab.on{display:block}
+.ord{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;background:#fff}
+.ord:hover{border-color:#b9c4d4}
+.ord .top{display:flex;gap:8px;align-items:center}
+.ord .addr{margin:4px 0 0;color:var(--text)}
+.ord .meta{color:var(--mute);font-size:12px}
+.badge{font-size:11px;padding:2px 8px;border-radius:20px;color:#fff;background:#8a94a3;white-space:nowrap}
+.b-new,.b-searching{background:var(--amber)}.b-offered{background:#e07a1f}.b-assigned,.b-arrived{background:var(--blue)}.b-in_trip{background:var(--green)}.b-done{background:#5b6675}.b-cancelled,.b-no_show{background:var(--red)}
+.det{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);font-size:13px}
+.det .ev{color:var(--mute);font-size:12px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:#fafbfc;font-size:13px}
+.tag{display:inline-block;padding:1px 8px;border-radius:12px;background:#eaf0fb;color:#2a4d94;font-size:12px;margin:2px 4px 2px 0}
+.attrs label{display:inline-flex;gap:6px;align-items:center;margin:4px 12px 4px 0;color:var(--text);font-size:13px}
+.attrs input{width:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mute);font-weight:500;font-size:12px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.free{background:var(--green)}.busy{background:var(--blue)}.offline{background:#b5bcc7}.break{background:var(--amber)}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--dark);color:#fff;padding:10px 18px;border-radius:10px;display:none;z-index:9999;max-width:80vw}
+#toast.err{background:var(--red)}
+.hint{color:var(--mute);font-size:12px;margin:4px 0}
+.pick{display:flex;gap:6px;margin:6px 0}.pick button{flex:1}
+@media(max-width:900px){#app{grid-template-columns:1fr;grid-template-rows:48px 38vh minmax(0,1fr)}header{grid-column:1}#side{border-left:0}}
+</style>
+</head>
+<body>
+<div id="login">
+  <h1>Tarvuz Taxi</h1>
+  <div class="hint">Вход для операторов и администраторов</div>
+  <label>Логин</label><input id="lg" autocomplete="username" autocapitalize="off">
+  <label>Пароль</label><input id="pw" type="password" autocomplete="current-password">
+  <div style="margin-top:16px"><button id="go" style="width:100%">Войти</button></div>
+  <div id="lerr" class="hint" style="color:var(--red);min-height:18px;margin-top:8px"></div>
+</div>
+
+<div id="app">
+  <header>
+    <b>Tarvuz Taxi</b><span class="s" id="who"></span><span class="sp"></span>
+    <span class="s" id="stat"></span>
+    <button class="sec" id="out">Выйти</button>
+  </header>
+  <div id="map"></div>
+  <div id="side">
+    <nav id="nav">
+      <button data-t="orders" class="on">Заказы</button>
+      <button data-t="new">Новый заказ</button>
+      <button data-t="drivers">Водители</button>
+      <button data-t="report">Отчёт</button>
+      <button data-t="admin" id="adminTab">Администратор</button>
+    </nav>
+
+    <div class="tab on" id="t-orders"><div id="orders"></div></div>
+
+    <div class="tab" id="t-new">
+      <label>Телефон клиента</label><input id="n-phone" placeholder="+998 90 123 45 67" inputmode="tel">
+      <div id="n-card"></div>
+      <div class="row"><div><label>Имя</label><input id="n-name"></div><div><label>Группа</label><select id="n-group"></select></div></div>
+      <label>Откуда (адрес)</label><input id="n-from" placeholder="Адрес подачи">
+      <label>Куда (адрес)</label><input id="n-to" placeholder="Можно оставить пустым">
+      <div class="pick"><button class="sec" id="pickA">Поставить А на карте</button><button class="sec" id="pickB">Поставить Б на карте</button></div>
+      <div class="hint" id="n-pts">Точки на карте не выбраны: заказ уйдёт в эфир без поиска ближайшего водителя.</div>
+      <label>Доплаты</label><div class="attrs" id="n-attrs"></div>
+      <label>Комментарий</label><textarea id="n-comment" rows="2"></textarea>
+      <div style="margin-top:14px"><button id="n-go">Создать заказ</button></div>
+    </div>
+
+    <div class="tab" id="t-drivers"><div id="drivers"></div></div>
+
+    <div class="tab" id="t-report">
+      <div class="row"><input type="date" id="r-date"><button class="sec" id="r-go" style="flex:0 0 auto">Показать</button></div>
+      <div id="report" style="margin-top:12px"></div>
+    </div>
+
+    <div class="tab" id="t-admin">
+      <h3 style="margin:0 0 4px">Новый водитель</h3>
+      <div class="row"><div><label>Имя</label><input id="d-name"></div><div><label>Телефон</label><input id="d-phone" inputmode="tel"></div></div>
+      <div class="row"><div><label>Позывной</label><input id="d-call"></div><div><label>Машина</label><input id="d-car" placeholder="Chevrolet Cobalt белый 01 A 123 AA"></div></div>
+      <div class="row"><div><label>Группа</label><select id="d-group"></select></div><div><label>Пароль (от 8 символов)</label><input id="d-pass" type="text" autocomplete="off"></div></div>
+      <div style="margin-top:12px"><button id="d-go">Завести водителя</button></div>
+      <hr style="margin:22px 0;border:0;border-top:1px solid var(--line)">
+      <h3 style="margin:0 0 4px">Новый сотрудник</h3>
+      <div class="row"><div><label>Логин</label><input id="s-login" autocapitalize="off"></div><div><label>Роль</label><select id="s-role"><option value="operator">Оператор</option><option value="partner">Партнёр</option><option value="admin">Администратор</option></select></div></div>
+      <div class="row"><div><label>Имя</label><input id="s-name"></div><div><label>Пароль (от 8 символов)</label><input id="s-pass" type="text" autocomplete="off"></div></div>
+      <div style="margin-top:12px"><button id="s-go">Завести сотрудника</button></div>
+      <div id="staff" style="margin-top:18px"></div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => (n == null ? '—' : Number(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ') + ' сум');
+const STATE = { new: 'Новый', preliminary: 'Предварительный', searching: 'Поиск водителя', offered: 'Предложен водителю', assigned: 'Водитель едет', arrived: 'Водитель на месте', in_trip: 'В поездке', payment: 'Расчёт', done: 'Выполнен', cancelled: 'Отменён', no_show: 'Клиент не вышел' };
+let token = sessionStorage.getItem('tt') || '', me = null, cat = null, sid = 1, reasons = { operator: [] };
+let orders = [], drivers = [], openId = null, A = null, B = null, pickMode = null, timer = null;
+
+function toast(msg, err) { const t = $('toast'); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = 'none'), err ? 6000 : 2500); }
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/v1/' + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text(); let j = null; try { j = text ? JSON.parse(text) : null; } catch {}
+  if (r.status === 401 && token) { logout(); throw new Error('Войдите заново'); }
+  if (!r.ok) throw new Error((Array.isArray(j?.message) ? j.message.join(', ') : j?.message) || 'Ошибка ' + r.status);
+  return j;
+}
+const act = async (fn, ok) => { try { const r = await fn(); if (ok) toast(ok); return r; } catch (e) { toast(e.message, true); } };
+
+// ---------- вход ----------
+$('go').onclick = async () => {
+  $('lerr').textContent = '';
+  try {
+    const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: $('lg').value, password: $('pw').value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.message || 'Ошибка входа');
+    if (!['admin', 'operator', 'partner'].includes(j.role)) throw new Error('Эта страница для сотрудников');
+    token = j.token; sessionStorage.setItem('tt', token); $('pw').value = ''; start();
+  } catch (e) { $('lerr').textContent = e.message; }
+};
+$('pw').onkeydown = (e) => e.key === 'Enter' && $('go').click();
+$('lg').onkeydown = (e) => e.key === 'Enter' && $('pw').focus();
+$('out').onclick = logout;
+function logout() { token = ''; sessionStorage.removeItem('tt'); clearInterval(timer); $('app').style.display = 'none'; $('login').style.display = 'block'; }
+
+// ---------- запуск ----------
+let map, layer;
+async function start() {
+  try { me = await api('auth/me'); cat = await api('catalog'); } catch (e) { return logout(); }
+  sid = cat.serviceId; reasons = await api('cancel-reasons?serviceId=' + sid).catch(() => ({ operator: [] }));
+  $('login').style.display = 'none'; $('app').style.display = 'grid';
+  $('who').textContent = (me.role === 'admin' ? 'Администратор' : me.role === 'partner' ? 'Партнёр' : 'Оператор') + ' · ' + (cat.services[0]?.name || '');
+  $('adminTab').style.display = me.role === 'admin' ? '' : 'none';
+  $('n-group').innerHTML = $('d-group').innerHTML = cat.groups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+  $('n-attrs').innerHTML = cat.attributes.map((a) => `<label><input type="checkbox" value="${esc(a.name)}">${esc(a.name)}${a.amount ? ' +' + a.amount : a.percent ? ' +' + a.percent + '%' : ''}</label>`).join('') || '<span class="hint">Доплат в справочнике нет</span>';
+  if (!map) {
+    map = L.map('map').setView([40.8087, 69.1988], 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    layer = L.layerGroup().addTo(map);
+    map.on('click', (e) => { if (!pickMode) return; (pickMode === 'A' ? (A = e.latlng) : (B = e.latlng)); pickMode = null; setPts(); draw(); });
+  }
+  setTimeout(() => map.invalidateSize(), 50);
+  await refresh(); clearInterval(timer); timer = setInterval(refresh, 3000);
+  if (me.role === 'admin') loadStaff();
+  $('r-date').value = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10); loadReport();
+}
+document.querySelectorAll('#nav button').forEach((b) => (b.onclick = () => {
+  document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 't-' + b.dataset.t));
+  if (b.dataset.t === 'report') loadReport();
+}));
+
+async function refresh() {
+  try {
+    [orders, drivers] = await Promise.all([api('orders-recent?serviceId=' + sid), api('drivers?serviceId=' + sid)]);
+  } catch { return; }
+  const act_ = orders.filter((o) => !['done', 'cancelled', 'no_show'].includes(o.state)).length;
+  $('stat').textContent = `в работе: ${act_} · водителей на линии: ${drivers.filter((d) => d.status !== 'offline').length}`;
+  if (!document.activeElement || !document.activeElement.closest('#orders')) renderOrders();
+  renderDrivers(); draw();
+}
+
+// ---------- заказы ----------
+function renderOrders() {
+  if (!orders.length) { $('orders').innerHTML = '<div class="hint">Заказов за последние двое суток нет. Создайте первый на вкладке «Новый заказ».</div>'; return; }
+  $('orders').innerHTML = orders.map((o) => {
+    const t = new Date(o.createdAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const open = openId === o.id;
+    return `<div class="ord" data-id="${o.id}"><div class="top"><b>№${o.id}</b><span class="badge b-${o.state}">${STATE[o.state] || o.state}</span><span class="meta" style="margin-left:auto">${t}</span></div>
+      <div class="addr">${esc(o.pickup.text)}${o.destination ? ' → ' + esc(o.destination.text) : ''}</div>
+      <div class="meta">${esc(o.client.name || '')} ${esc(o.client.phone)}${o.driver ? ' · ' + esc(o.driver.callsign || o.driver.name) : ''}${o.total != null ? ' · ' + money(o.total) : o.estimate != null ? ' · ≈ ' + money(o.estimate) : ''}${o.needsReview ? ' · <b style="color:var(--red)">на проверку</b>' : ''}</div>
+      ${open ? details(o) : ''}</div>`;
+  }).join('');
+  document.querySelectorAll('.ord').forEach((el) => (el.onclick = (e) => { if (e.target.closest('.det')) return; const id = Number(el.dataset.id); openId = openId === id ? null : id; renderOrders(); const o = orders.find((x) => x.id === id); if (openId && o?.pickup.lat != null) map.setView([o.pickup.lat, o.pickup.lon], 15); }));
+  document.querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = async () => { const id = b.dataset.cancel; const reason = document.getElementById('cr-' + id).value; await act(() => api(`orders/${id}/cancel`, 'POST', { reason }), 'Заказ отменён'); refresh(); }));
+  document.querySelectorAll('[data-assign]').forEach((b) => (b.onclick = async () => { const id = b.dataset.assign; const driverId = Number(document.getElementById('as-' + id).value); if (!driverId) return toast('Выберите водителя', true); await act(() => api(`orders/${id}/assign`, 'POST', { driverId }), 'Назначено'); refresh(); }));
+}
+function details(o) {
+  const live = !['done', 'cancelled', 'no_show'].includes(o.state);
+  const free = drivers.filter((d) => d.status === 'free');
+  const ev = (o.events || []).map((e) => `${new Date(e.at).toLocaleTimeString('ru-RU')} ${STATE[e.to_state] || e.to_state}${e.reason ? ' (' + esc(e.reason) + ')' : ''}`).join('<br>');
+  return `<div class="det">
+    ${o.driver ? `<div>Водитель: <b>${esc(o.driver.callsign || '')} ${esc(o.driver.name)}</b> · ${esc(o.driver.car || '')}</div>` : ''}
+    ${o.comment ? `<div>Комментарий: ${esc(o.comment)}</div>` : ''}
+    ${o.receipt ? `<div>Чек: ${money(o.total)}${o.meter?.totalKm != null ? ` · ${Number(o.meter.totalKm).toFixed(1)} км` : ''}</div>` : ''}
+    ${o.reviewReasons?.length ? `<div style="color:var(--red)">Причины проверки: ${esc(o.reviewReasons.join(', '))}</div>` : ''}
+    <div class="ev" id="ev-${o.id}">${ev}</div>
+    ${live ? `<div class="row" style="margin-top:8px"><select id="as-${o.id}"><option value="">Назначить вручную…</option>${free.map((d) => `<option value="${d.id}">${esc(d.callsign || d.name)} · ${esc(d.name)}</option>`).join('')}</select><button data-assign="${o.id}" style="flex:0 0 auto">Назначить</button></div>
+    <div class="row" style="margin-top:8px"><select id="cr-${o.id}">${(reasons.operator.length ? reasons.operator : ['Клиент отказался']).map((r) => `<option>${esc(r)}</option>`).join('')}</select><button class="red" data-cancel="${o.id}" style="flex:0 0 auto">Отменить</button></div>` : ''}
+  </div>`;
+}
+// подробности (события) подгружаем при раскрытии
+setInterval(async () => { if (openId) { try { const o = await api('orders/' + openId); const i = orders.findIndex((x) => x.id === openId); if (i >= 0) orders[i] = o; const el = document.getElementById('ev-' + openId); if (el) el.innerHTML = (o.events || []).map((e) => `${new Date(e.at).toLocaleTimeString('ru-RU')} ${STATE[e.to_state] || e.to_state}${e.reason ? ' (' + esc(e.reason) + ')' : ''}`).join('<br>'); } catch {} } }, 3000);
+
+// ---------- новый заказ ----------
+function setPts() { $('n-pts').textContent = (A ? 'А выбрана. ' : '') + (B ? 'Б выбрана. ' : '') + (!A && !B ? 'Точки на карте не выбраны: заказ уйдёт в эфир без поиска ближайшего водителя.' : ''); }
+$('pickA').onclick = () => { pickMode = 'A'; toast('Нажмите на карте точку подачи'); };
+$('pickB').onclick = () => { pickMode = 'B'; toast('Нажмите на карте точку назначения'); };
+let cardT;
+$('n-phone').oninput = () => { clearTimeout(cardT); cardT = setTimeout(loadCard, 500); };
+async function loadCard() {
+  const p = $('n-phone').value.replace(/\D/g, ''); if (p.length < 9) { $('n-card').innerHTML = ''; return; }
+  const c = await api('clients/card?phone=' + encodeURIComponent($('n-phone').value)).catch(() => null);
+  if (!c) return;
+  if (!c.known) { $('n-card').innerHTML = '<div class="card">Новый клиент. Заказов ещё не было.</div>'; return; }
+  if (c.name && !$('n-name').value) $('n-name').value = c.name;
+  $('n-card').innerHTML = `<div class="card"><b>${esc(c.name || 'Без имени')}</b> ${c.category !== 'normal' ? `<span class="tag">${esc(c.category)}</span>` : ''}
+    <div>Заказов: ${c.orders.done} выполнено, ${c.orders.cancelled} отменено${c.orders.noShow ? ', ' + c.orders.noShow + ' не вышел' : ''}. Бонусы: ${c.bonus}</div>
+    ${c.activeOrder ? `<div style="color:var(--red)">Есть активный заказ №${c.activeOrder.id}</div>` : ''}
+    ${c.frequentRoute ? `<div class="hint">Частый маршрут (${c.frequentRoute.times}): ${esc(c.frequentRoute.pickup)} → ${esc(c.frequentRoute.destination || '')}</div>` : ''}
+    ${c.lastAddresses.map((a) => `<span class="tag" style="cursor:pointer" data-addr="${esc(a)}">${esc(a)}</span>`).join('')}
+    ${c.note ? `<div>Заметка: ${esc(c.note)}</div>` : ''}</div>`;
+  document.querySelectorAll('[data-addr]').forEach((t) => (t.onclick = () => ($('n-from').value = t.dataset.addr)));
+}
+$('n-go').onclick = async () => {
+  const attrs = [...document.querySelectorAll('#n-attrs input:checked')].map((i) => i.value);
+  const body = {
+    serviceId: sid, groupId: Number($('n-group').value), clientPhone: $('n-phone').value, clientName: $('n-name').value || undefined, source: 'phone',
+    pickup: { text: $('n-from').value, ...(A ? { lat: A.lat, lon: A.lng } : {}) },
+    destination: $('n-to').value ? { text: $('n-to').value, ...(B ? { lat: B.lat, lon: B.lng } : {}) } : undefined,
+    comment: $('n-comment').value || undefined, attributes: attrs, requestId: crypto.randomUUID(),
+  };
+  const r = await act(() => api('orders', 'POST', body));
+  if (!r) return;
+  toast('Заказ №' + r.id + ' создан'); A = B = null; setPts(); ['n-from', 'n-to', 'n-comment', 'n-phone', 'n-name'].forEach((i) => ($(i).value = '')); $('n-card').innerHTML = '';
+  document.querySelector('#nav [data-t=orders]').click(); openId = r.id; refresh();
+};
+
+// ---------- водители ----------
+function renderDrivers() {
+  if (document.activeElement && document.activeElement.closest('#drivers')) return;
+  if (!drivers.length) { $('drivers').innerHTML = '<div class="hint">Водителей пока нет. Администратор заводит их на вкладке «Администратор».</div>'; return; }
+  const lab = { free: 'свободен', busy: 'на заказе', offline: 'не на линии', break: 'перерыв' };
+  $('drivers').innerHTML = `<table><tr><th>Водитель</th><th>Статус</th><th>Баланс</th><th></th></tr>${drivers.map((d) => `<tr><td><b>${esc(d.callsign || '')}</b> ${esc(d.name)}<div class="meta" style="color:var(--mute);font-size:12px">${esc(d.car || '')}</div></td><td><span class="dot ${d.status}"></span>${lab[d.status]}${d.orderId ? ' №' + d.orderId : ''}</td><td>${money(d.balance)}</td><td><button class="sec" data-top="${d.id}">Пополнить</button></td></tr>`).join('')}</table>`;
+  document.querySelectorAll('[data-top]').forEach((b) => (b.onclick = async () => { const v = prompt('Сумма пополнения, сум'); if (!v) return; await act(() => api(`drivers/${b.dataset.top}/balance`, 'POST', { kind: 'topup', amount: Number(v.replace(/\s/g, '')), note: 'пополнение оператором' }), 'Баланс пополнен'); refresh(); }));
+}
+
+// ---------- карта ----------
+function draw() {
+  if (!layer) return; layer.clearLayers();
+  const col = { free: '#17a05d', busy: '#2d6cdf', break: '#e8a317', offline: '#b5bcc7' };
+  drivers.filter((d) => d.lat != null && d.status !== 'offline').forEach((d) => L.circleMarker([d.lat, d.lon], { radius: 9, color: '#fff', weight: 2, fillColor: col[d.status], fillOpacity: 1 }).bindTooltip(`${d.callsign || ''} ${d.name}`).addTo(layer));
+  orders.filter((o) => !['done', 'cancelled', 'no_show'].includes(o.state) && o.pickup.lat != null).forEach((o) => { L.marker([o.pickup.lat, o.pickup.lon]).bindTooltip('№' + o.id + ' ' + o.pickup.text).addTo(layer); if (o.destination?.lat != null) L.polyline([[o.pickup.lat, o.pickup.lon], [o.destination.lat, o.destination.lon]], { color: '#2d6cdf', weight: 2, dashArray: '5 6' }).addTo(layer); });
+  if (A) L.marker(A).bindTooltip('А').addTo(layer);
+  if (B) L.marker(B).bindTooltip('Б').addTo(layer);
+}
+
+// ---------- отчёт ----------
+$('r-go').onclick = loadReport;
+async function loadReport() {
+  const d = await api(`reports/daily?serviceId=${sid}&date=${$('r-date').value}`).catch((e) => (toast(e.message, true), null)); if (!d) return;
+  const by = Object.entries(d.orders.byState || {}).map(([k, v]) => `<tr><td>${STATE[k] || k}</td><td>${v}</td></tr>`).join('');
+  $('report').innerHTML = `<div class="card"><b>Заказов за день: ${d.orders.created}</b> · выполнено ${d.orders.donePercent}% · среднее время назначения ${d.orders.avgAssignSeconds} с${d.orders.needsReview ? ` · <span style="color:var(--red)">на проверку: ${d.orders.needsReview}</span>` : ''}</div>
+  <table>${by}</table>
+  <h4 style="margin:14px 0 4px">Деньги</h4><table>
+  <tr><td>Оборот водителей</td><td>${money(d.money.ridesTotal)}</td></tr><tr><td>Наличные</td><td>${money(d.money.cash)}</td></tr><tr><td>Карта</td><td>${money(d.money.card)}</td></tr>
+  <tr><td><b>Комиссия службы (выручка)</b></td><td><b>${money(d.money.commission)}</b></td></tr><tr><td>Налог с водителей (удержан)</td><td>${money(d.money.taxWithheld)}</td></tr>
+  <tr><td>Пополнения баланса</td><td>${money(d.money.topups)}</td></tr><tr><td>Выплаты</td><td>${money(d.money.payouts)}</td></tr></table>
+  ${d.cancelReasons.length ? '<h4 style="margin:14px 0 4px">Причины отмен</h4><table>' + d.cancelReasons.map((r) => `<tr><td>${esc(r.reason)}</td><td>${esc(r.by)}</td><td>${r.count}</td></tr>`).join('') + '</table>' : ''}`;
+}
+
+// ---------- администратор ----------
+$('d-go').onclick = async () => {
+  const r = await act(() => api('drivers', 'POST', { serviceId: sid, groupId: Number($('d-group').value), fullName: $('d-name').value, phone: $('d-phone').value, callsign: $('d-call').value, car: $('d-car').value, password: $('d-pass').value }), 'Водитель заведён: вход по телефону и этому паролю');
+  if (r) { ['d-name', 'd-phone', 'd-call', 'd-car', 'd-pass'].forEach((i) => ($(i).value = '')); refresh(); }
+};
+$('s-go').onclick = async () => {
+  const r = await act(() => api('staff', 'POST', { login: $('s-login').value, role: $('s-role').value, fullName: $('s-name').value, password: $('s-pass').value, serviceId: sid }), 'Сотрудник заведён');
+  if (r) { ['s-login', 's-name', 's-pass'].forEach((i) => ($(i).value = '')); loadStaff(); }
+};
+async function loadStaff() {
+  const s = await api('staff').catch(() => []);
+  $('staff').innerHTML = `<table><tr><th>Логин</th><th>Роль</th><th>Имя</th></tr>${s.map((x) => `<tr><td>${esc(x.login)}</td><td>${esc(x.role)}</td><td>${esc(x.full_name)}</td></tr>`).join('')}</table>`;
+}
+if (token) start();
+</script>
+</body>
+</html>

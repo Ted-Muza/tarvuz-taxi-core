@@ -388,6 +388,19 @@ export class OrdersService {
     return rows.map(view);
   }
 
+  /** Последние заказы службы за двое суток, в том числе завершённые и отменённые: для списка в панели оператора. */
+  async recent(serviceId: number, limit = 60) {
+    const rows = (
+      await this.db.query(
+        `SELECT o.*, c.phone AS client_phone, c.name AS client_name, d.full_name AS driver_name, d.callsign AS driver_callsign, d.car AS driver_car
+         FROM orders o JOIN clients c ON c.id = o.client_id LEFT JOIN drivers d ON d.id = o.driver_id
+         WHERE o.service_id=$1 AND o.created_at > now() - interval '2 days' ORDER BY o.id DESC LIMIT $2`,
+        [serviceId, Math.min(Math.max(limit, 1), 200)],
+      )
+    ).rows;
+    return rows.map(view);
+  }
+
   /** Свободные заказы группы: «эфир», из которого водитель может взять заказ сам. */
   async air(groupIds: number | number[], from?: { lat: number | null; lon: number | null }) {
     const ids = Array.isArray(groupIds) ? groupIds : [groupIds];

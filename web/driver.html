@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Tarvuz Taxi — окно водителя (проба)</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#f1f3f6;--card:#fff;--line:#e3e6ea;--text:#1c2430;--mute:#6b7685;--green:#17a05d;--red:#d8453b;--amber:#e8a317;--blue:#2d6cdf;--dark:#16212e}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg)}
+button,input,select{font:inherit}
+input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+label{display:block;font-size:12px;color:var(--mute);margin:10px 0 3px}
+button{border:0;border-radius:10px;padding:12px 16px;background:var(--blue);color:#fff;cursor:pointer;font-weight:600}
+button.sec{background:#e4e9f0;color:var(--text)}button.red{background:var(--red)}button.green{background:var(--green)}
+button.big{width:100%;padding:16px;font-size:17px}
+button:disabled{opacity:.5}
+.wrap{max-width:520px;margin:0 auto;padding:12px}
+#login{margin-top:10vh;background:var(--card);padding:22px;border-radius:14px}
+.bar{background:var(--dark);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.bar b{flex:1}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.big-n{font-size:26px;font-weight:700}
+.mute{color:var(--mute);font-size:13px}
+#map{height:230px;border-radius:14px;margin:10px 0}
+.pill{display:inline-block;padding:3px 10px;border-radius:20px;color:#fff;font-size:12px}
+.air{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--dark);color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:9999;max-width:90vw}
+#toast.err{background:var(--red)}
+</style>
+</head>
+<body>
+<div class="wrap" id="login">
+  <h2 style="margin:0">Окно водителя</h2>
+  <div class="mute">Проба без приложения: телефон и пароль, которые выдал администратор</div>
+  <label>Телефон</label><input id="ph" inputmode="tel" placeholder="+998 90 123 45 67" autocomplete="username">
+  <label>Пароль</label><input id="pw" type="password" autocomplete="current-password">
+  <div style="margin-top:14px"><button id="go" class="big">Войти</button></div>
+  <div id="lerr" class="mute" style="color:var(--red);margin-top:8px;min-height:18px"></div>
+</div>
+
+<div id="app" style="display:none">
+  <div class="bar"><b id="nm"></b><span id="bal" class="mute" style="color:#cfd6e0"></span><button class="sec" id="out" style="padding:6px 12px">Выйти</button></div>
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <button id="onl" class="big"></button>
+      </div>
+      <div class="row" style="margin-top:10px;align-items:center">
+        <div><label style="margin:0 0 3px">Где я</label><select id="mode"><option value="sim">Имитация: точка на карте</option><option value="gps">GPS этого устройства</option></select></div>
+      </div>
+      <div class="mute" id="posinfo" style="margin-top:6px"></div>
+    </div>
+    <div id="map"></div>
+    <div id="main"></div>
+  </div>
+</div>
+<div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => (n == null ? '—' : Number(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ') + ' сум');
+const STATE = { offered: 'Вам предложен заказ', assigned: 'Едете к клиенту', arrived: 'Вы на месте', in_trip: 'Клиент в машине', payment: 'Расчёт' };
+let token = localStorage.getItem('dt') || '', me = null, pos = { lat: 40.8087, lon: 69.1988 }, simMode = true, fixes = [], watchId = null, trackedFor = null, timers = [], map, mk = {}, busy = false;
+
+function toast(m, e) { const t = $('toast'); t.textContent = m; t.className = e ? 'err' : ''; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = 'none'), e ? 6000 : 2200); }
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/v1/' + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text(); let j = null; try { j = text ? JSON.parse(text) : null; } catch {}
+  if (r.status === 401 && token) { logout(); throw new Error('Войдите заново'); }
+  if (!r.ok) throw new Error((Array.isArray(j?.message) ? j.message.join(', ') : j?.message) || 'Ошибка ' + r.status);
+  return j;
+}
+const act = async (fn, ok) => { if (busy) return; busy = true; try { const r = await fn(); if (ok) toast(ok); await poll(); return r; } catch (e) { toast(e.message, true); } finally { busy = false; } };
+
+$('go').onclick = async () => {
+  $('lerr').textContent = '';
+  try {
+    const r = await fetch('/api/v1/auth/driver/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: $('ph').value, password: $('pw').value }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.message || 'Ошибка входа');
+    token = j.token; localStorage.setItem('dt', token); $('pw').value = ''; start();
+  } catch (e) { $('lerr').textContent = e.message; }
+};
+$('pw').onkeydown = (e) => e.key === 'Enter' && $('go').click();
+$('out').onclick = logout;
+function logout() { token = ''; localStorage.removeItem('dt'); timers.forEach(clearInterval); timers = []; if (watchId != null) navigator.geolocation.clearWatch(watchId); $('app').style.display = 'none'; $('login').style.display = 'block'; }
+
+function start() {
+  $('login').style.display = 'none'; $('app').style.display = 'block';
+  if (!map) {
+    map = L.map('map').setView([pos.lat, pos.lon], 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    map.on('click', (e) => { if (!simMode) return; pos = { lat: e.latlng.lat, lon: e.latlng.lng }; sendPos(); drawMe(); });
+  }
+  setTimeout(() => map.invalidateSize(), 50);
+  timers.forEach(clearInterval); timers = [setInterval(poll, 2000), setInterval(sendPos, 5000)];
+  setMode(); poll();
+}
+$('mode').onchange = setMode;
+function setMode() {
+  simMode = $('mode').value === 'sim';
+  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  if (!simMode) {
+    if (!navigator.geolocation) { toast('GPS в этом браузере недоступен', true); $('mode').value = 'sim'; return setMode(); }
+    watchId = navigator.geolocation.watchPosition((p) => { pos = { lat: p.coords.latitude, lon: p.coords.longitude }; const f = { t: Math.round(p.timestamp / 1000), lat: pos.lat, lon: pos.lon, accuracyM: p.coords.accuracy }; if (me?.order?.state === 'in_trip') fixes.push(f); drawMe(); }, (e) => toast('GPS: ' + e.message, true), { enableHighAccuracy: true, maximumAge: 2000 });
+  }
+  $('posinfo').textContent = simMode ? 'Нажмите на карте, где вы находитесь. Точка уйдёт на сервер.' : 'Берётся GPS устройства. Для проверки в помещении удобнее имитация.';
+}
+function drawMe() {
+  if (!map) return;
+  (mk.me ??= L.circleMarker([pos.lat, pos.lon], { radius: 10, color: '#fff', weight: 3, fillColor: '#2d6cdf', fillOpacity: 1 }).addTo(map)).setLatLng([pos.lat, pos.lon]);
+  const o = me?.order;
+  for (const k of ['a', 'b']) if (mk[k]) { map.removeLayer(mk[k]); mk[k] = null; }
+  if (o?.pickup?.lat != null) mk.a = L.marker([o.pickup.lat, o.pickup.lon]).bindTooltip('Подача').addTo(map);
+  if (o?.destination?.lat != null) mk.b = L.marker([o.destination.lat, o.destination.lon]).bindTooltip('Назначение').addTo(map);
+}
+async function sendPos() { if (!me?.online) return; try { await api(`drivers/${me.id}/position`, 'POST', { lat: pos.lat, lon: pos.lon, t: Math.round(Date.now() / 1000) }); } catch {} }
+
+async function poll() {
+  try { me = await api('drivers/me'); } catch { return; }
+  $('nm').textContent = (me.callsign ? me.callsign + ' · ' : '') + me.name;
+  $('bal').textContent = 'баланс ' + money(me.balance);
+  $('onl').textContent = me.online ? 'Сойти с линии' : 'Выйти на линию';
+  $('onl').className = 'big ' + (me.online ? 'red' : 'green');
+  $('onl').disabled = !!me.order;
+  $('onl').onclick = () => act(async () => { if (!me.online) await api(`drivers/${me.id}/position`, 'POST', { lat: pos.lat, lon: pos.lon, t: Math.round(Date.now() / 1000) }).catch(() => {}); await api(`drivers/${me.id}/online`, 'POST', { online: !me.online }); if (!me.online) await sendPos(); });
+  drawMe(); render();
+}
+
+function orderCard(o) {
+  return `<div class="card"><span class="pill" style="background:${o.state === 'offered' ? '#e07a1f' : o.state === 'in_trip' ? 'var(--green)' : 'var(--blue)'}">${STATE[o.state] || o.state}</span>
+    <div class="big-n" style="margin-top:8px">№${o.id}</div>
+    <div><b>Откуда:</b> ${esc(o.pickup.text)}</div>${o.destination ? `<div><b>Куда:</b> ${esc(o.destination.text)}</div>` : ''}
+    <div class="mute">Клиент: ${esc(o.client?.name || '')} ${esc(o.client?.phone || '')}${o.comment ? '<br>Комментарий: ' + esc(o.comment) : ''}</div>
+    <div style="margin-top:6px">Ориентировочно: <b>${money(o.estimate)}</b></div></div>`;
+}
+function render() {
+  const o = me.order, m = $('main');
+  if (!me.online && !o) { m.innerHTML = '<div class="card mute">Вы не на линии. Нажмите «Выйти на линию», чтобы получать заказы.</div>'; return; }
+  if (!o) {
+    m.innerHTML = `<div class="card"><b>Ожидание заказов…</b><div class="mute">Заказ придёт сам, ближайшему свободному водителю. Эфир ниже: свободные заказы, которые можно взять самому.</div></div>` +
+      me.air.map((a) => `<div class="air"><b>№${a.id}</b> ${esc(a.pickup)}${a.destination ? ' → ' + esc(a.destination) : ''}<div class="mute">${a.distanceM != null ? (a.distanceM / 1000).toFixed(1) + ' км от вас · ' : ''}≈ ${money(a.estimate)}</div><button data-take="${a.id}" style="margin-top:6px">Взять заказ</button></div>`).join('');
+    document.querySelectorAll('[data-take]').forEach((b) => (b.onclick = () => act(() => api(`orders/${b.dataset.take}/accept`, 'POST', {}), 'Заказ ваш')));
+    return;
+  }
+  let btns = '';
+  if (o.state === 'offered') btns = `<div class="row"><button class="red" id="b-ref">Отказаться</button><button class="green" id="b-acc">Принять</button></div>`;
+  else if (o.state === 'assigned') btns = `<button class="big" id="b-arr">Я на месте</button>`;
+  else if (o.state === 'arrived') btns = `<button class="big green" id="b-start">Клиент в машине, начать поездку</button><button class="sec big" id="b-ns" style="margin-top:8px">Клиент не вышел</button>`;
+  else if (o.state === 'in_trip') btns = tripView(o);
+  else if (o.state === 'payment') btns = '<div class="card mute">Ожидается подтверждение оплаты…</div>';
+  m.innerHTML = orderCard(o) + btns;
+  const on = (id, fn) => $(id) && ($(id).onclick = fn);
+  on('b-acc', () => act(() => api(`orders/${o.id}/accept`, 'POST', {}), 'Принято'));
+  on('b-ref', () => act(() => api(`orders/${o.id}/refuse`, 'POST', { reason: 'Отказ водителя' }), 'Отказ'));
+  on('b-arr', () => act(() => api(`orders/${o.id}/arrived`, 'POST', {}), 'Клиент уведомлён'));
+  on('b-start', () => act(() => { fixes = []; return api(`orders/${o.id}/start`, 'POST', {}); }, 'Поездка началась'));
+  on('b-ns', () => act(() => api(`orders/${o.id}/no-show`, 'POST', {}), 'Заказ закрыт'));
+  on('b-fin', () => act(() => finish(o, false), 'Поездка завершена'));
+  on('b-sim', () => act(() => finish(o, true), 'Поездка завершена'));
+}
+function km(a, b) { const R = 6371.0088, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+function tripView(o) {
+  const dist = fixes.reduce((s, f, i) => (i ? s + km(fixes[i - 1], f) : 0), 0);
+  return `<div class="card"><div class="mute">Пройдено по GPS этого устройства</div><div class="big-n">${dist.toFixed(2)} км</div></div>
+    ${simMode ? `<button class="big green" id="b-sim">Имитировать поездку и завершить</button><div class="mute" style="margin:6px 0">Едем по прямой от места подачи до назначения (или 4 км вперёд), сервер сам посчитает по тарифу.</div>` : ''}
+    <button class="big ${simMode ? 'sec' : 'green'}" id="b-fin" style="margin-top:8px">Завершить поездку${simMode ? ' (без имитации)' : ''}</button>`;
+}
+async function finish(o, simulate) {
+  let list = fixes.slice(-2000);
+  if (simulate) {
+    const a = o.pickup.lat != null ? { lat: o.pickup.lat, lon: o.pickup.lon } : pos;
+    const b = o.destination?.lat != null ? { lat: o.destination.lat, lon: o.destination.lon } : { lat: a.lat + 0.036, lon: a.lon };
+    const d = km(a, b), speed = 40, steps = Math.max(6, Math.round((d / speed) * 360)); // точка раз в 10 секунд
+    const now = Math.floor(Date.now() / 1000); list = [];
+    for (let i = 0; i <= steps; i++) list.push({ t: now - (steps - i) * 10, lat: a.lat + ((b.lat - a.lat) * i) / steps, lon: a.lon + ((b.lon - a.lon) * i) / steps, accuracyM: 8 });
+    pos = { lat: b.lat, lon: b.lon };
+  }
+  await api(`orders/${o.id}/finish`, 'POST', { fixes: list.slice(-3000), payMethod: 'cash' });
+  fixes = [];
+}
+// трек по ходу настоящей поездки: раз в 30 секунд
+setInterval(async () => { const o = me?.order; if (!o || o.state !== 'in_trip' || simMode || fixes.length < 2) return; const part = fixes.splice(0, fixes.length - 1); try { await api(`orders/${o.id}/track`, 'POST', { fixes: part }); } catch { fixes.unshift(...part); } }, 30000);
+if (token) start();
+</script>
+</body>
+</html>
