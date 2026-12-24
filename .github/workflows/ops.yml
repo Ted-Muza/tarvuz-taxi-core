@@ -1,0 +1,40 @@
+name: Обслуживание сервера
+# Запускается вручную: Actions → «Обслуживание сервера» → Run workflow.
+# Ключ обслуживания на сервере может выполнить только действия из scripts/ops.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Что сделать на сервере
+        type: choice
+        required: true
+        options: [status, deploy, logs, backup-now, verify-backup, update-os, reboot, revoke-sessions]
+concurrency: server-ops
+permissions:
+  contents: read
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ключ и отпечаток сервера
+        env:
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_HOST_KEY: ${{ secrets.SERVER_HOST_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/ops_key
+          chmod 600 ~/.ssh/ops_key
+          printf '%s\n' "$SERVER_HOST_KEY" > ~/.ssh/known_hosts
+      - name: Выполнить
+        env:
+          ACTION: ${{ inputs.action }}
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+        run: |
+          SSH="ssh -i $HOME/.ssh/ops_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 root@$SERVER_HOST"
+          if [ "$ACTION" = deploy ]; then
+            git archive --format=tar HEAD | $SSH deploy
+          else
+            $SSH "$ACTION"
+          fi
