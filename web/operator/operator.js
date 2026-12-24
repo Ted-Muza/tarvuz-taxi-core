@@ -5,7 +5,15 @@ initLogin(['admin', 'operator', 'partner'], async () => {
   groupId = cat.groups[0]?.id ?? null;
   reasons = await api('cancel-reasons?serviceId=' + sid).catch(() => ({ operator: [] }));
   $('toAdmin').style.display = me.role === 'operator' ? 'none' : '';
-  if (!map) { map = makeMap('map', (p) => { const w = pick || (!A ? 'A' : 'B'); if (w === 'A') A = p; else B = p; pick = null; pts(); }); if (map) layer = L.layerGroup().addTo(map); }
+  if (!map) {
+    map = makeMap('map', async (p) => {
+      const w = pick || (!A ? 'A' : 'B'); if (w === 'A') A = p; else B = p; pick = null; pts();
+      // адрес не набран: подписываем точку тем, что там находится по своим геоданным
+      const inp = $(w === 'A' ? 'n-from' : 'n-to');
+      if (!inp.value.trim()) { const r = await api(`geo/reverse?lat=${p.lat}&lon=${p.lon}`).catch(() => null); if (r?.text && !inp.value.trim()) { inp.value = r.text; pts(); } }
+    });
+    if (map) layer = L.layerGroup().addTo(map);
+  }
   texts(); chips(); pts();
   await refresh(); clearInterval(timer); timer = setInterval(refresh, 3000);
   $('n-phone').focus();
@@ -15,7 +23,7 @@ window.onLang = () => { texts(); chips(); renderOrders(); renderFree(); near(); 
 function texts() {
   const svc = cat.services.find((s) => s.id === sid)?.name || '';
   $('m-title').textContent = tr('Карта', 'Xarita') + ' · ' + svc;
-  $('o-title').textContent = { live: tr('Заказы в работе', 'Ishdagi buyurtmalar'), done: tr('Завершённые за двое суток', 'Ikki kunda tugaganlar'), bad: tr('Проблемные', 'Muammoli') }[filter];
+  $('o-title').textContent = { live: tr('Заказы в работе', 'Ishdagi buyurtmalar'), pre: tr('Предварительные заказы', 'Oldindan buyurtmalar'), done: tr('Завершённые за двое суток', 'Ikki kunda tugaganlar'), bad: tr('Проблемные', 'Muammoli') }[filter];
   setTimeout(() => { if (map) $('m-base').textContent = { 'own-file': tr('Карта: своя', 'Xarita: o‘zimizniki'), 'own-server': tr('Карта: своя (сервер)', 'Xarita: o‘zimizniki (server)'), osm: tr('Карта: OpenStreetMap (своя не загрузилась)', 'Xarita: OpenStreetMap (o‘zimizniki yuklanmadi)') }[map.baseName] || ''; }, 2500);
 }
 
@@ -32,21 +40,22 @@ async function refresh() {
 document.querySelectorAll('#o-tabs .chip').forEach((c) => c.addEventListener('click', () => { filter = c.dataset.f; document.querySelectorAll('#o-tabs .chip').forEach((x) => x.classList.toggle('on', x === c)); texts(); renderOrders(); }));
 function renderOrders() {
   const S = STATE();
-  const live = orders.filter((o) => !FIN.includes(o.state)), fin = orders.filter((o) => FIN.includes(o.state)), bad = orders.filter((o) => o.needsReview || (o.state === 'searching' && Date.now() - new Date(o.createdAt) > 180e3));
-  $('o-n1').textContent = live.length; $('o-n2').textContent = fin.length; $('o-n3').textContent = bad.length;
-  const list = filter === 'live' ? live : filter === 'done' ? fin : bad;
+  const pre = orders.filter((o) => o.state === 'preliminary'), live = orders.filter((o) => !FIN.includes(o.state) && o.state !== 'preliminary'), fin = orders.filter((o) => FIN.includes(o.state)), bad = orders.filter((o) => o.needsReview || (o.state === 'searching' && Date.now() - new Date(o.createdAt) > 180e3));
+  $('o-n1').textContent = live.length; $('o-n2').textContent = fin.length; $('o-n3').textContent = bad.length; $('o-n4').textContent = pre.length;
+  const list = filter === 'live' ? live : filter === 'pre' ? pre : filter === 'done' ? fin : bad;
   if (!list.length) { $('orders').innerHTML = `<tr><td colspan="6" class="mute" style="padding:18px 10px">${filter === 'live' ? tr('Сейчас заказов в работе нет. Новый заказ создаётся слева.', 'Hozir ishda buyurtma yo‘q. Yangi buyurtma chap tomonda yaratiladi.') : tr('Пусто.', 'Bo‘sh.')}</td></tr>`; return; }
   $('orders').innerHTML = list.map((o) => {
     const age = Date.now() - new Date(o.createdAt);
     const wait = o.state === 'searching' ? ' ' + Math.floor(age / 60000) + ':' + String(Math.floor((age / 1000) % 60)).padStart(2, '0') : '';
-    return `<tr class="row" data-id="${o.id}"><th>${o.id}</th><td>${hm(o.createdAt)}</td><td>${esc(o.pickup.text)}${o.destination ? ' → ' + esc(o.destination.text) : ''}<div class="mute">${esc(o.client.name || '')} ${esc(o.client.phone)}</div></td>
+    return `<tr class="row" data-id="${o.id}"><th>${o.id}</th><td>${hm(o.createdAt)}</td><td>${esc(o.pickup.text)}${o.destination ? ' → ' + esc(o.destination.text) : ''}<div class="mute">${esc(o.client.name || '')} ${esc(o.client.phone)}${o.source === 'street' ? ` · <b>${o.continuesOrderId ? tr('продолжение №', 'davomi №') + o.continuesOrderId : tr('с бордюра', 'yo‘ldan')}</b>` : ''}</div></td>
       <td>${o.driver ? esc((o.driver.callsign || '') + ' · ' + (o.driver.car || o.driver.name)) : ''}</td>
-      <td><span class="pill ${CLS[o.state] || ''}">${S[o.state] || o.state}${wait}</span>${o.needsReview ? `<div class="mute" style="color:var(--redd)">${tr('на проверку', 'tekshiruvga')}</div>` : ''}</td>
+      <td><span class="pill ${CLS[o.state] || ''}">${S[o.state] || o.state}${wait}</span>${o.pickupAt ? `<div class="mute">${tr('ко времени', 'vaqtga')} ${dm(o.pickupAt)}</div>` : ''}${o.needsReview ? `<div class="mute" style="color:var(--redd)">${tr('на проверку', 'tekshiruvga')}</div>` : ''}</td>
       <td class="r">${o.total != null ? num(o.total) : o.estimate != null ? '≈ ' + num(o.estimate) : ''}</td></tr>${openId === o.id ? detail(o) : ''}`;
   }).join('');
   document.querySelectorAll('#orders tr.row').forEach((trEl) => trEl.addEventListener('click', () => { const id = Number(trEl.dataset.id); openId = openId === id ? null : id; renderOrders(); draw(); const o = orders.find((x) => x.id === id); if (openId && map && o?.pickup.lat != null) map.panTo([o.pickup.lat, o.pickup.lon]); if (openId) refresh(); }));
   document.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.cancel; if (await act(() => api(`orders/${id}/cancel`, 'POST', { reason: $('cr-' + id).value }), tr('Заказ отменён', 'Buyurtma bekor qilindi'))) { document.activeElement.blur(); refresh(); } }));
   document.querySelectorAll('[data-assign]').forEach((b) => b.addEventListener('click', async () => { const id = b.dataset.assign, driverId = Number($('as-' + id).value); if (!driverId) return toast(tr('Выберите водителя', 'Haydovchini tanlang'), true); if (await act(() => api(`orders/${id}/assign`, 'POST', { driverId }), tr('Водитель назначен', 'Haydovchi tayinlandi'))) { document.activeElement.blur(); refresh(); } }));
+  document.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => { if (await act(() => api(`orders/${b.dataset.rev}/review-done`, 'POST', {}), tr('Отметка снята', 'Belgi olindi'))) { document.activeElement.blur(); refresh(); } }));
   document.querySelectorAll('[data-repeat]').forEach((b) => b.addEventListener('click', () => { const o = orders.find((x) => x.id === Number(b.dataset.repeat)); if (!o) return; $('n-phone').value = o.client.phone; $('n-name').value = o.client.name || ''; $('n-from').value = o.pickup.text; $('n-to').value = o.destination?.text || ''; A = o.pickup.lat != null ? { lat: o.pickup.lat, lon: o.pickup.lon } : null; B = o.destination?.lat != null ? { lat: o.destination.lat, lon: o.destination.lon } : null; pts(); loadCard(); window.scrollTo({ top: 0, behavior: 'smooth' }); }));
 }
 function detail(o) {
@@ -61,7 +70,7 @@ function detail(o) {
     ${o.cancelReason ? `${tr('Причина отмены', 'Bekor qilish sababi')}: ${esc(o.cancelReason)}<br>` : ''}${o.reviewReasons?.length ? `<span style="color:var(--redd)">${tr('Проверить', 'Tekshirish')}: ${esc(o.reviewReasons.join(', '))}</span><br>` : ''}
     <span class="mute">${ev}</span>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">${live ? `<select id="as-${o.id}" style="flex:1 1 180px"><option value="">${tr('Назначить вручную…', 'Qo‘lda tayinlash…')}</option>${free.map((d) => `<option value="${d.id}">${esc(d.callsign || '')} · ${esc(d.name)}${o.pickup.lat != null && d.lat != null ? ' · ' + kmTxt(distM(d, o.pickup)) : ''}</option>`).join('')}</select><button class="btn sm" data-assign="${o.id}">${tr('Назначить', 'Tayinlash')}</button>
-      <select id="cr-${o.id}" style="flex:1 1 180px">${(reasons.operator.length ? reasons.operator : ['Клиент отказался']).map((r) => `<option>${esc(r)}</option>`).join('')}</select><button class="btn red sm" data-cancel="${o.id}">${tr('Отменить заказ', 'Bekor qilish')}</button>` : `<button class="btn line sm" data-repeat="${o.id}">${tr('Повторить заказ', 'Buyurtmani takrorlash')}</button>`}</div></td></tr>`;
+      <select id="cr-${o.id}" style="flex:1 1 180px">${(reasons.operator.length ? reasons.operator : ['Клиент отказался']).map((r) => `<option>${esc(r)}</option>`).join('')}</select><button class="btn red sm" data-cancel="${o.id}">${tr('Отменить заказ', 'Bekor qilish')}</button>` : `<button class="btn line sm" data-repeat="${o.id}">${tr('Повторить заказ', 'Buyurtmani takrorlash')}</button>`}${o.needsReview ? ` <button class="btn sm" data-rev="${o.id}">${tr('Проверено', 'Tekshirildi')}</button>` : ''}</div></td></tr>`;
 }
 
 // ---------- свободные водители и карта ----------
@@ -112,12 +121,14 @@ function useAddr(i) {
   pts();
 }
 
-// ---------- подсказка адресов из своего справочника ----------
+// ---------- подсказка адресов: свой справочник, затем свои геоданные (улицы, дома, места) ----------
+const KIND = () => ({ street: tr('улица', 'ko‘cha'), house: tr('дом', 'uy'), poi: tr('место', 'joy'), place: tr('населённый пункт', 'aholi punkti') });
+const atIso = () => ($('n-at').value ? new Date($('n-at').value).toISOString() : undefined);
 function autocomplete(inputId, listId, which) {
   const inp = $(inputId), list = $(listId); let items = [], sel = -1, h;
   const close = () => { list.style.display = 'none'; sel = -1; };
   const choose = (p) => { inp.value = p.name; close(); if (p.lat != null) { if (which === 'A') A = { lat: p.lat, lon: p.lon }; else B = { lat: p.lat, lon: p.lon }; if (map) map.panTo([p.lat, p.lon]); pts(); } else toast(tr('У этого адреса ещё нет точки: поставьте её на карте, и она запомнится', 'Bu manzilning nuqtasi yo‘q: xaritada belgilang, eslab qolinadi')); };
-  const show = () => { list.innerHTML = items.map((p, i) => `<div data-i="${i}" class="${i === sel ? 'sel' : ''}"><span>${esc(p.name)}${p.alias ? ` <span class="mute">${esc(p.alias)}</span>` : ''}</span><span class="mute">${p.lat != null ? '●' : tr('без точки', 'nuqtasiz')}</span></div>`).join(''); list.style.display = items.length ? '' : 'none'; list.querySelectorAll('div').forEach((d) => d.addEventListener('mousedown', (e) => { e.preventDefault(); choose(items[Number(d.dataset.i)]); })); };
+  const show = () => { list.innerHTML = items.map((p, i) => `<div data-i="${i}" class="${i === sel ? 'sel' : ''}"><span>${esc(p.name)}${p.source === 'map' ? ` <span class="mute">${esc([KIND()[p.kind], p.city].filter(Boolean).join(', '))}</span>` : p.alias ? ` <span class="mute">${esc(p.alias)}</span>` : ''}</span><span class="mute">${p.source === 'map' ? tr('карта', 'xarita') : p.lat != null ? '●' : tr('без точки', 'nuqtasiz')}</span></div>`).join(''); list.style.display = items.length ? '' : 'none'; list.querySelectorAll('div').forEach((d) => d.addEventListener('mousedown', (e) => { e.preventDefault(); choose(items[Number(d.dataset.i)]); })); };
   inp.addEventListener('input', () => { if (which === 'A') A = null; else B = null; pts(); clearTimeout(h); h = setTimeout(async () => { const q = inp.value.trim(); if (q.length < 2) return close(); items = await api(`places?serviceId=${sid}&q=${encodeURIComponent(q)}`).catch(() => []); sel = -1; show(); }, 200); });
   inp.addEventListener('keydown', (e) => {
     if (list.style.display === 'none') return;
@@ -156,13 +167,13 @@ let estN = 0;
 async function est() {
   const n = ++estN;
   if (!A || !B || !groupId) { $('n-est').textContent = '—'; $('n-estl').textContent = tr('Поставьте точки А и Б, чтобы увидеть сумму', 'Summani ko‘rish uchun A va B nuqtalarni qo‘ying'); return; }
-  const r = await api('orders-estimate', 'POST', { serviceId: sid, groupId, pickup: A, destination: B, attributes: [...attrs] }).catch(() => null);
+  const r = await api('orders-estimate', 'POST', { serviceId: sid, groupId, pickup: A, destination: B, attributes: [...attrs], pickupAt: atIso() }).catch(() => null);
   if (n !== estN || !r) return;
   routeLine = r.line?.length > 1 ? r.line : null; draw();
   $('n-est').textContent = sum(r.total);
-  $('n-estl').textContent = `${tr('Примерно', 'Taxminan')} · ${String(r.km).replace('.', ',')} ${tr('км', 'km')} · ${r.minutes} ${tr('мин', 'daq')}${r.approx ? tr(' · по прямой', ' · to‘g‘ri chiziq bo‘yicha') : tr(' · по дороге', ' · yo‘l bo‘yicha')}`;
+  $('n-estl').textContent = `${tr('Примерно', 'Taxminan')} · ${String(r.km).replace('.', ',')} ${tr('км', 'km')} · ${r.minutes} ${tr('мин', 'daq')}${r.approx ? tr(' · по прямой', ' · to‘g‘ri chiziq bo‘yicha') : tr(' · по дороге', ' · yo‘l bo‘yicha')}${r.countryKm > 0 ? ` · ${tr('за городом', 'shahar tashqarisida')} ${String(r.countryKm).replace('.', ',')} ${tr('км', 'km')}` : ''}`;
 }
-function clearForm() { A = B = null; attrs = new Set(); lastPts = []; ['n-phone', 'n-name', 'n-from', 'n-to', 'n-contact', 'n-pass', 'n-comment'].forEach((i) => ($(i).value = '')); $('c-card').innerHTML = ''; $('histBox').style.display = 'none'; chips(); pts(); $('n-phone').focus(); }
+function clearForm() { A = B = null; attrs = new Set(); lastPts = []; ['n-phone', 'n-name', 'n-from', 'n-to', 'n-contact', 'n-pass', 'n-comment', 'n-at'].forEach((i) => ($(i).value = '')); $('c-card').innerHTML = ''; $('histBox').style.display = 'none'; chips(); pts(); $('n-phone').focus(); }
 $('n-clear').addEventListener('click', clearForm);
 $('n-go').addEventListener('click', async () => {
   if (!$('n-phone').value.trim()) return toast(tr('Введите телефон клиента', 'Mijoz telefonini kiriting'), true);
@@ -173,7 +184,7 @@ $('n-go').addEventListener('click', async () => {
     serviceId: sid, groupId, clientPhone: $('n-phone').value, clientName: $('n-name').value || undefined, source: 'phone',
     contactPhone: $('n-contact').value || undefined, passenger: $('n-pass').value || undefined,
     pickup: { text: from, ...(a || {}) }, destination: to ? { text: to, ...(b || {}) } : undefined,
-    comment: $('n-comment').value || undefined, attributes: [...attrs], requestId: crypto.randomUUID(),
+    comment: $('n-comment').value || undefined, attributes: [...attrs], pickupAt: atIso(), requestId: crypto.randomUUID(),
   }));
   $('n-go').disabled = false;
   if (!r) return;
@@ -181,5 +192,7 @@ $('n-go').addEventListener('click', async () => {
   if (a) api('places', 'POST', { serviceId: sid, name: from, ...a }).catch(() => {});
   if (to && b) api('places', 'POST', { serviceId: sid, name: to, ...b }).catch(() => {});
   toast(`${tr('Заказ №', 'Buyurtma №')}${r.id}: ${STATE()[r.state] || r.state}`);
-  clearForm(); openId = r.id; filter = 'live'; document.querySelectorAll('#o-tabs .chip').forEach((x) => x.classList.toggle('on', x.dataset.f === 'live')); texts(); refresh();
+  const pre = r.state === 'preliminary';
+  clearForm(); openId = r.id; filter = pre ? 'pre' : 'live'; document.querySelectorAll('#o-tabs .chip').forEach((x) => x.classList.toggle('on', x.dataset.f === filter)); texts(); refresh();
 });
+$('n-at').addEventListener('change', est);

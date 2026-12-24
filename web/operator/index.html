@@ -55,6 +55,7 @@
           <label class="f"><span data-uz="Qo‘ng‘iroq qilinadigan raqam (boshqa odam uchun)">Звонить на (если заказ для другого)</span><input id="n-contact" inputmode="tel"></label>
           <label class="f"><span data-uz="Yo‘lovchi">Пассажир</span><input id="n-pass"></label>
         </div>
+        <label class="f"><span data-uz="Vaqtga (oldindan buyurtma). Bo‘sh: hozir">Ко времени (предварительный заказ). Пусто: сейчас</span><input id="n-at" type="datetime-local"></label>
         <div class="sec" data-uz="Tarif">Тариф</div>
         <div id="n-groups" style="display:flex;gap:8px;flex-wrap:wrap"></div>
         <div class="sec" data-uz="Qo‘shimcha to‘lovlar">Доплаты</div>
@@ -82,7 +83,7 @@
       <div class="box" style="padding:14px 16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">
           <div class="h" id="o-title"></div>
-          <div style="display:flex;gap:6px" id="o-tabs"><span class="chip on" data-f="live"><span data-uz="Joriy">Текущие</span> <b id="o-n1">0</b></span><span class="chip" data-f="done"><span data-uz="Tugagan">Завершённые</span> <b id="o-n2">0</b></span><span class="chip" data-f="bad"><span data-uz="Muammoli">Проблемные</span> <b id="o-n3">0</b></span></div>
+          <div style="display:flex;gap:6px" id="o-tabs"><span class="chip on" data-f="live"><span data-uz="Joriy">Текущие</span> <b id="o-n1">0</b></span><span class="chip" data-f="pre"><span data-uz="Oldindan">Предварительные</span> <b id="o-n4">0</b></span><span class="chip" data-f="done"><span data-uz="Tugagan">Завершённые</span> <b id="o-n2">0</b></span><span class="chip" data-f="bad"><span data-uz="Muammoli">Проблемные</span> <b id="o-n3">0</b></span></div>
         </div>
         <div style="overflow:auto;max-height:420px"><table class="t" style="min-width:640px"><thead><tr><th style="width:9%">№</th><th style="width:9%" data-uz="Vaqt">Время</th><th style="width:30%" data-uz="Yo‘nalish">Маршрут</th><th style="width:20%" data-uz="Haydovchi">Водитель</th><th style="width:19%" data-uz="Holat">Состояние</th><th class="r" style="width:13%" data-uz="Summa">Сумма</th></tr></thead><tbody id="orders"></tbody></table></div>
       </div>
