@@ -70,9 +70,13 @@ function initLogin(roles, start) {
 function makeMap(id, onClick) {
   if (!window.L) { $(id).innerHTML = `<div class="mute" style="padding:16px">${tr('Карта не загрузилась: проверьте интернет и обновите страницу.', 'Xarita yuklanmadi: internetni tekshirib, sahifani yangilang.')}</div>`; return null; }
   const map = L.map(id).setView(cat?.map?.center || [40.8087, 69.1988], 14);
-  // по очереди: файл своей карты в хранилище, плитки со своего сервера, и только потом OpenStreetMap
+  // по очереди: плитки со своего сервера (подробнее, с названиями улиц), файл своей карты в хранилище, и только потом OpenStreetMap
   map.baseName = '';
   (async () => {
+    if (cat?.map?.server !== false) try {
+      const st = await (await fetch('/tiles/styles.json')).json();
+      if (st?.[0]?.id) { L.tileLayer(`/tiles/styles/${st[0].id}/{z}/{x}/{y}.png`, { maxZoom: 19, attribution: '© OpenStreetMap · Tarvuz' }).addTo(map); map.baseName = 'own-server'; return; }
+    } catch {}
     const pm = cat?.map?.pmtiles;
     if (window.protomapsL && pm) {
       try {
@@ -81,10 +85,6 @@ function makeMap(id, onClick) {
         if (r.ok && head === 'PMTiles') { protomapsL.leafletLayer({ url: pm, flavor: 'light', lang: LANG === 'uz' ? 'uz' : 'ru', maxDataZoom: 14, attribution: '© OpenStreetMap · Tarvuz' }).addTo(map); map.baseName = 'own-file'; return; }
       } catch {}
     }
-    try {
-      const st = await (await fetch('/tiles/styles.json')).json();
-      if (st?.[0]?.id) { L.tileLayer(`/tiles/styles/${st[0].id}/{z}/{x}/{y}.png`, { maxZoom: 19, attribution: '© OpenStreetMap · Tarvuz' }).addTo(map); map.baseName = 'own-server'; return; }
-    } catch {}
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map); map.baseName = 'osm';
   })();
   if (onClick) map.on('click', (e) => onClick({ lat: e.latlng.lat, lon: e.latlng.lng }));

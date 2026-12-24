@@ -6,7 +6,7 @@
 <script>
 // Страница без входа и без данных: показывает только карту и говорит, откуда она загрузилась.
 cat = { map: { pmtiles: 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: [40.8087, 69.1988] } };
-const only = new URLSearchParams(location.search).get('base'); if (only === 'server') cat.map.pmtiles = null;
+const only = new URLSearchParams(location.search).get('base'); if (only === 'server') cat.map.pmtiles = null; if (only === 'file') cat.map.server = false;
 const m = makeMap('map');
 setTimeout(() => { document.getElementById('st').textContent = 'Источник карты: ' + ({ 'own-file': 'свой файл карты (хранилище)', 'own-server': 'плитки со своего сервера', osm: 'OpenStreetMap (своя не загрузилась)' }[m && m.baseName] || 'не определён'); }, 4000);
 </script></body></html>
