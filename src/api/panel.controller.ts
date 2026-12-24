@@ -98,6 +98,16 @@ export class PanelController {
     const d = (await this.db.query('SELECT id, full_name, callsign, car, phone, group_id, online, on_break, busy_order_id, balance, lat, lon FROM drivers WHERE id=$1', [who.id])).rows[0];
     const order = d.busy_order_id == null ? null : await this.orders.get(Number(d.busy_order_id));
     const air = d.online && !order ? await this.orders.air(await this.drivers.groupsOf(who.id), { lat: d.lat, lon: d.lon }) : [];
-    return { id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, phone: d.phone, online: d.online, balance: Number(d.balance), position: d.lat == null ? null : { lat: d.lat, lon: d.lon }, order, air };
+    const rule = (await this.db.query('SELECT r.percent, r.fixed, g.name AS group_name, g.dispatch FROM crew_groups g JOIN settlement_rules r ON r.id = g.settlement_rule_id WHERE g.id=$1', [d.group_id])).rows[0];
+    let offerLeftS: number | null = null;
+    if (order?.state === 'offered') {
+      const o = (await this.db.query('SELECT extract(epoch FROM now() - offered_at) AS age FROM orders WHERE id=$1', [order.id])).rows[0];
+      offerLeftS = Math.max(0, Math.round(Number(rule?.dispatch?.offer_timeout_s ?? 15) - Number(o?.age ?? 0)));
+    }
+    return {
+      id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, phone: d.phone, online: d.online, balance: Number(d.balance),
+      group: rule?.group_name ?? null, commissionPercent: Number(rule?.percent ?? 0), commissionFixed: Number(rule?.fixed ?? 0),
+      position: d.lat == null ? null : { lat: d.lat, lon: d.lon }, order, offerLeftS, air,
+    };
   }
 }
