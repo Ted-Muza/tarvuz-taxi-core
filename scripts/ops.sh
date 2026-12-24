@@ -45,6 +45,24 @@ case "$action" in
     # копия базы в стандартный вывод (сжатая); её забирает рабочий процесс «Копия базы с сервера» и сразу шифрует
     if [ "${OPS_DRY:-}" = 1 ]; then echo "[проба] scripts/dump-for-backup.sh"; else exec scripts/dump-for-backup.sh; fi
     ;;
+  map-build)
+    # сборка своей карты и маршрутов идёт долго: запускается отдельно от этого подключения, журнал в mapdata/build.log
+    mkdir -p mapdata
+    if [ -f mapdata/build.pid ] && kill -0 "$(cat mapdata/build.pid)" 2>/dev/null; then echo "сборка карты уже идёт"; tail -n 5 mapdata/build.log; exit 0; fi
+    if [ "${OPS_DRY:-}" = 1 ]; then echo "[проба] scripts/map-build.sh"; exit 0; fi
+    APP_DIR="$APP_DIR" setsid nohup sh scripts/map-build.sh > mapdata/build.log 2>&1 < /dev/null &
+    echo $! > mapdata/build.pid
+    echo "сборка карты запущена, журнал: mapdata/build.log"
+    ;;
+  map-status)
+    if [ -f mapdata/build.pid ] && kill -0 "$(cat mapdata/build.pid)" 2>/dev/null; then echo "сборка идёт"; else echo "сборка не идёт"; fi
+    grep '^===' mapdata/build.log 2>/dev/null | tail -n 8 || true
+    echo "--- конец журнала:"; tail -n 12 mapdata/build.log 2>/dev/null | cut -c1-300 || true
+    ls -la mapdata 2>/dev/null || true
+    run docker compose --profile map ps
+    df -h / | tail -1
+    free -m | sed -n 2p
+    ;;
   backup-now)
     run docker compose run --rm -e ONCE=1 backup
     { ls -lh backups 2>/dev/null | tail -n 3; } || true
@@ -65,7 +83,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, logs-caddy, dump, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac

@@ -28,6 +28,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?впишите JWT_SECRET в .env}
       API_KEY: ${API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      TILES_URL: http://tiles:8080
+      OSRM_URL: http://osrm:5000
     ports:
       # только сам сервер (для проверок); снаружи служба доступна через caddy по https
       - "127.0.0.1:3100:3100"
@@ -47,6 +49,24 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro,z
       - caddydata:/data
       - caddyconfig:/config
+
+  # Своя карта: плитки из файла mapdata/map.mbtiles (собирает scripts/map-build.sh). Запускаются только после сборки карты.
+  tiles:
+    image: maptiler/tileserver-gl:latest
+    profiles: [map]
+    restart: unless-stopped
+    command: ["--file", "/data/map.mbtiles", "--public_url", "https://${DOMAIN:-test.tarvuztaxi.uz}/tiles/"]
+    volumes:
+      - ./mapdata:/data:z
+
+  # Свои маршруты по дорогам: расстояние и линия пути для оператора и водителя.
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    profiles: [map]
+    restart: unless-stopped
+    command: ["osrm-routed", "--algorithm", "mld", "--max-table-size", "200", "/data/uz.osrm"]
+    volumes:
+      - ./mapdata/osrm:/data:ro,z
 
   # Резервная копия базы каждые 6 часов в папку ./backups рядом с этим файлом (scripts/backup-loop.sh).
   # Копия без таблиц не сохраняется; копии старше 14 дней удаляются, только когда есть три свежих.

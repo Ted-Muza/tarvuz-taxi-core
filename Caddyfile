@@ -21,6 +21,11 @@
 		Referrer-Policy strict-origin-when-cross-origin
 		-Server
 	}
+	# своя карта: плитки отдаёт служба tiles, браузер и приложение хранят их неделю
+	handle_path /tiles/* {
+		header Cache-Control "public, max-age=604800"
+		reverse_proxy tiles:8080
+	}
 	# каналы мгновенных сообщений (Socket.IO) проходят через тот же прокси;
 	# в службу уходит один настоящий адрес клиента (на нём стоит ограничение числа попыток входа)
 	reverse_proxy api:3100 {
