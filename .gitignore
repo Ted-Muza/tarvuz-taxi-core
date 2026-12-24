@@ -6,3 +6,5 @@ coverage/
 
 backups/
 mapdata/
+desktop/node_modules/
+desktop/dist/

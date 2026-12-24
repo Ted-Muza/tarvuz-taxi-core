@@ -1,0 +1,25 @@
+{
+  "name": "tarvuz-operator",
+  "productName": "Tarvuz Operator",
+  "version": "0.1.0",
+  "description": "Операторская Tarvuz Taxi для Windows",
+  "author": "Tarvuz",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "uz.tarvuz.operator",
+    "productName": "Tarvuz Operator",
+    "files": ["main.js", "offline.html"],
+    "win": { "target": ["portable", "nsis"] },
+    "portable": { "artifactName": "Tarvuz-Operator.exe" },
+    "nsis": { "artifactName": "Tarvuz-Operator-Setup.exe", "oneClick": true, "perMachine": false }
+  }
+}

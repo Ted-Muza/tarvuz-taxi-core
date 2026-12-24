@@ -201,7 +201,7 @@ export class AdminController {
         `SELECT c.id, c.phone, c.name, c.category, c.bonus, c.note, count(o.id) AS orders, count(o.id) FILTER (WHERE o.state='done') AS done,
                 COALESCE(sum(o.total) FILTER (WHERE o.state='done'), 0) AS spent, max(o.created_at) AS last_at
          FROM clients c JOIN orders o ON o.client_id = c.id AND o.service_id = $1
-         WHERE ($2 = '' OR c.name ILIKE '%' || $2 || '%' OR ($3 <> '' AND c.phone LIKE '%' || $3 || '%'))
+         WHERE c.phone <> 'street' AND ($2 = '' OR c.name ILIKE '%' || $2 || '%' OR ($3 <> '' AND c.phone LIKE '%' || $3 || '%'))
          GROUP BY c.id ORDER BY max(o.created_at) DESC LIMIT 200`,
         [sid, term, digits],
       )

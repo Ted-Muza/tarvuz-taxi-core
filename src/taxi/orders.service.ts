@@ -522,11 +522,12 @@ export class OrdersService {
       await this.db.query(
         `SELECT o.*, c.phone AS client_phone, c.name AS client_name, d.full_name AS driver_name, d.callsign AS driver_callsign, d.car AS driver_car
          FROM orders o JOIN clients c ON c.id = o.client_id LEFT JOIN drivers d ON d.id = o.driver_id
-         WHERE o.service_id=$1 AND o.created_at > now() - interval '2 days' ORDER BY o.id DESC LIMIT $2`,
+         WHERE o.service_id=$1 AND (o.${ACTIVE} OR o.id IN (SELECT id FROM orders WHERE service_id=$1 AND created_at > now() - interval '2 days' AND NOT ${ACTIVE} ORDER BY id DESC LIMIT $2))
+         ORDER BY o.id DESC`,
         [serviceId, Math.min(Math.max(limit, 1), 200)],
       )
     ).rows;
-    return rows.map(view);
+    return rows.map(view); // все заказы в работе (сколько бы их ни было) и последние завершённые
   }
 
   /** Свободные заказы группы: «эфир», из которого водитель может взять заказ сам. */
