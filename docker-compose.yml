@@ -30,6 +30,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       TILES_URL: http://tiles:8080
       OSRM_URL: http://osrm:5000
+    volumes:
+      # файл карты страны: из него загружаются свои геоданные (улицы, дома, места)
+      - ./mapdata:/mapdata:ro,z
     ports:
       # только сам сервер (для проверок); снаружи служба доступна через caddy по https
       - "127.0.0.1:3100:3100"

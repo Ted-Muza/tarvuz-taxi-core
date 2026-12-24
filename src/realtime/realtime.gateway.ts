@@ -15,6 +15,7 @@ import { Notifier } from './notifier';
 export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnModuleDestroy {
   @WebSocketServer() server!: Server;
   private sweep?: NodeJS.Timeout;
+  private prelim?: NodeJS.Timeout;
   private lost?: NodeJS.Timeout;
 
   constructor(
@@ -34,6 +35,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
     // предложения, на которые водитель не ответил, снимаются и уходят следующему
     if (process.env.OFFER_SWEEP !== 'off') {
       this.sweep = setInterval(() => this.orders.expireOffers().catch(() => undefined), 3000);
+      // раз в 20 секунд: предварительные заказы, которым пора, уходят водителям
+      this.prelim = setInterval(() => this.orders.activatePreliminary().catch(() => undefined), 20_000);
+      this.prelim.unref();
       this.sweep.unref();
       // раз в минуту: свободные водители без связи дольше 30 минут снимаются с линии
       this.lost = setInterval(() => this.drivers.closeLostSessions().catch(() => undefined), 60_000);
@@ -43,6 +47,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
 
   onModuleDestroy() {
     if (this.sweep) clearInterval(this.sweep);
+    if (this.prelim) clearInterval(this.prelim);
     if (this.lost) clearInterval(this.lost);
   }
 

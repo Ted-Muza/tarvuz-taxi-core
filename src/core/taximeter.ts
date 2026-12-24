@@ -73,6 +73,25 @@ export function pointInPolygon(lat: number, lon: number, polygon: [number, numbe
   return inside;
 }
 
+/**
+ * Делит линию маршрута на участки по зонам в порядке проезда: нужна для примерной стоимости до поездки.
+ * Зона участка определяется по его середине. line — точки [широта, долгота].
+ */
+export function segmentsOfLine(line: [number, number][], inCity: (lat: number, lon: number) => boolean): { zone: 'city' | 'country'; km: number }[] {
+  const out: { zone: 'city' | 'country'; km: number }[] = [];
+  for (let i = 1; i < line.length; i++) {
+    const [la1, lo1] = line[i - 1];
+    const [la2, lo2] = line[i];
+    const km = haversineM(la1, lo1, la2, lo2) / 1000;
+    if (!(km > 0)) continue;
+    const zone = inCity((la1 + la2) / 2, (lo1 + lo2) / 2) ? 'city' : 'country';
+    const last = out[out.length - 1];
+    if (last && last.zone === zone) last.km += km;
+    else out.push({ zone, km });
+  }
+  return out;
+}
+
 export function measure(
   fixes: Fix[],
   config: Partial<MeterConfig> = {},

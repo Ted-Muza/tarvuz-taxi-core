@@ -49,11 +49,38 @@ export class TaxiController {
     sameService(who, serviceId);
     const a = body?.pickup, b = body?.destination;
     let routeKm: number | undefined;
+    let routeLine: [number, number][] | undefined;
     if (a?.lat != null && a?.lon != null && b?.lat != null && b?.lon != null && [a.lat, a.lon, b.lat, b.lon].every((n) => Number.isFinite(Number(n)))) {
       const r = await this.routing.route({ lat: Number(a.lat), lon: Number(a.lon) }, { lat: Number(b.lat), lon: Number(b.lon) });
-      if (!r.approx) routeKm = r.km;
+      if (!r.approx) { routeKm = r.km; routeLine = r.line; }
     }
-    return this.orders.create({ ...body, routeKm, serviceId, groupId: int(body?.groupId, 'groupId') }, who.kind === 'staff' ? who.id : undefined);
+    return this.orders.create({ ...body, routeKm, routeLine, serviceId, groupId: int(body?.groupId, 'groupId') }, who.kind === 'staff' ? who.id : undefined);
+  }
+
+  /** Заказ «с бордюра»: водитель сам взял клиента на улице или продолжает закрытый по ошибке заказ. */
+  @Roles('driver')
+  @Post('orders/street')
+  street(@Who() who: Principal, @Body() b: { driverId?: number; lat?: number; lon?: number; text?: string; continueOf?: number }) {
+    return this.orders.street(driverOf(who, b?.driverId), b);
+  }
+
+  /** Журнал заказов за сутки. */
+  @Roles('operator', 'partner')
+  @Get('orders-by-date')
+  byDate(@Who() who: Principal, @Query('serviceId') serviceId?: string, @Query('date') date?: string) {
+    const id = int(serviceId ?? who.serviceId, 'serviceId');
+    sameService(who, id);
+    return this.orders.byDate(id, String(date ?? ''));
+  }
+
+  /** Оператор проверил заказ, отмеченный на проверку. */
+  @Roles('operator')
+  @Post('orders/:id/review-done')
+  async reviewDone(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { note?: string }) {
+    await this.own(who, id);
+    const o = await this.orders.reviewDone(id);
+    await this.audit.log(who, 'order_review_done', 'order', id, { note: b?.note });
+    return o;
   }
 
   @Roles('operator', 'partner')

@@ -5,7 +5,7 @@ import { Roles, Who } from '../auth/auth.guard';
 import { AuthService, Principal } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 import { DriversService } from '../taxi/drivers.service';
-import { OrdersService, normPhone } from '../taxi/orders.service';
+import { OrdersService, estimateTrip, normPhone } from '../taxi/orders.service';
 import { RoutingService } from '../taxi/routing.service';
 
 /** Запросы для панели оператора и администратора и для окна водителя. */
@@ -35,13 +35,14 @@ export class PanelController {
     const services = (await this.db.query('SELECT id, name FROM services WHERE active AND ($1::int IS NULL OR id=$1) ORDER BY id', [who.serviceId])).rows;
     const groups = (await this.db.query('SELECT g.id, g.name, g.kind, t.code AS tariff, t.name AS tariff_name FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.service_id=$1 ORDER BY g.id', [id])).rows;
     const attributes = (await this.db.query('SELECT name, name_uz, amount, percent, requires_driver FROM attributes WHERE service_id=$1 AND active ORDER BY requires_driver, name', [id])).rows.map((a) => ({ name: a.name, nameUz: a.name_uz, amount: Number(a.amount), percent: Number(a.percent), requiresDriver: a.requires_driver }));
-    return { serviceId: id, services, groups, attributes, map: { pmtiles: process.env.MAP_PMTILES_URL ?? 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: [40.8087, 69.1988] } };
+    const c = (await this.db.query('SELECT settings FROM services WHERE id=$1', [id])).rows[0]?.settings?.center;
+    return { serviceId: id, services, groups, attributes, map: { pmtiles: process.env.MAP_PMTILES_URL ?? 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: c ? [c.lat, c.lon] : [40.8087, 69.1988] } };
   }
 
   /** Примерная стоимость до создания заказа: по прямой между точками с поправкой на дороги, по тарифу группы и выбранным доплатам. */
   @Roles('operator', 'partner')
   @Post('orders-estimate')
-  async estimate(@Who() who: Principal, @Body() b: { serviceId?: number; groupId: number; pickup: { lat: number; lon: number }; destination: { lat: number; lon: number }; attributes?: string[] }) {
+  async estimate(@Who() who: Principal, @Body() b: { serviceId?: number; groupId: number; pickup: { lat: number; lon: number }; destination: { lat: number; lon: number }; attributes?: string[]; pickupAt?: string }) {
     const serviceId = this.service(who, b?.serviceId);
     const g = (await this.db.query('SELECT t.params FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.id=$1 AND g.service_id=$2', [Number(b?.groupId), serviceId])).rows[0];
     if (!g) throw new BadRequestException('группа не найдена');
@@ -50,8 +51,11 @@ export class PanelController {
     const attrs = (await this.db.query('SELECT name, amount, percent FROM attributes WHERE service_id=$1 AND name = ANY($2)', [serviceId, b.attributes ?? []])).rows.map((a) => ({ name: a.name, amount: Number(a.amount), percent: Number(a.percent) }));
     const tariff = tariffFromJson(g.params);
     const r = await this.routing.route({ lat: nums[0], lon: nums[1] }, { lat: nums[2], lon: nums[3] });
-    const receipt = calculate(tariff, { cityKm: r.km }, [...activeTimeSurcharges(tariff, new Date()), ...attrs]);
-    return { km: Math.round(r.km * 10) / 10, minutes: r.minutes, approx: r.approx, line: r.line, total: receipt.total, receipt };
+    const at = b.pickupAt && !Number.isNaN(new Date(b.pickupAt).getTime()) ? new Date(b.pickupAt) : new Date();
+    const trip = estimateTrip(tariff, { lat: nums[0], lon: nums[1] }, { lat: nums[2], lon: nums[3] }, r.km, r.approx ? undefined : r.line);
+    const receipt = calculate(tariff, trip, [...activeTimeSurcharges(tariff, at), ...attrs]);
+    const countryKm = (trip.segments ?? []).filter((x) => x.zone === 'country').reduce((x, y) => x + y.km, 0);
+    return { km: Math.round(r.km * 10) / 10, countryKm: Math.round(countryKm * 10) / 10, minutes: r.minutes, approx: r.approx, line: r.line, total: receipt.total, receipt };
   }
 
   /** Тарифы службы с параметрами: для страницы «Тарифы». */
@@ -83,6 +87,11 @@ export class PanelController {
     const money = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 10_000_000;
     const zoneOk = (z: any) => z && money(z.min_cost) && money(z.boarding) && money(z.price_after) && Array.isArray(z.steps ?? []) && (z.steps ?? []).every((s: any) => money(s.price) && Number(s.up_to_km) > 0);
     if (!p || !zoneOk(p.city) || !zoneOk(p.country) || ![p.free_wait_min, p.wait_price_min, p.stop_price_min].every(money) || !(Number(p.round_to) >= 1)) throw new BadRequestException('в тарифе есть неверные числа');
+    if (p.city_polygon != null) {
+      // граница города: от 3 до 400 точек [широта, долгота]; пустой список убирает границу
+      if (!Array.isArray(p.city_polygon) || p.city_polygon.length > 400 || p.city_polygon.some((x: any) => !Array.isArray(x) || !(Math.abs(Number(x[0])) <= 90) || !(Math.abs(Number(x[1])) <= 180))) throw new BadRequestException('граница города задана неверно');
+      if (p.city_polygon.length < 3) delete p.city_polygon;
+    }
     try {
       calculate(tariffFromJson(p), { cityKm: 3, waitMin: 5 });
     } catch {
@@ -158,16 +167,39 @@ export class PanelController {
     const d = (await this.db.query('SELECT id, full_name, callsign, car, phone, group_id, online, on_break, busy_order_id, balance, lat, lon FROM drivers WHERE id=$1', [who.id])).rows[0];
     const order = d.busy_order_id == null ? null : await this.orders.get(Number(d.busy_order_id));
     const air = d.online && !order ? await this.orders.air(await this.drivers.groupsOf(who.id), { lat: d.lat, lon: d.lon }) : [];
-    const rule = (await this.db.query('SELECT r.percent, r.fixed, g.name AS group_name, g.dispatch FROM crew_groups g JOIN settlement_rules r ON r.id = g.settlement_rule_id WHERE g.id=$1', [d.group_id])).rows[0];
+    const rule = (await this.db.query('SELECT r.percent, r.fixed, g.name AS group_name, g.dispatch, g.tariff_id FROM crew_groups g JOIN settlement_rules r ON r.id = g.settlement_rule_id WHERE g.id=$1', [d.group_id])).rows[0];
     let offerLeftS: number | null = null;
     if (order?.state === 'offered') {
       const o = (await this.db.query('SELECT extract(epoch FROM now() - offered_at) AS age FROM orders WHERE id=$1', [order.id])).rows[0];
       offerLeftS = Math.max(0, Math.round(Number(rule?.dispatch?.offer_timeout_s ?? 15) - Number(o?.age ?? 0)));
     }
+    // тариф заказа (или группы водителя): телефон считает сумму по тем же числам, что и сервер
+    const tariff = (await this.db.query('SELECT params FROM tariffs WHERE id=$1', [order?.tariffId ?? rule?.tariff_id])).rows[0]?.params ?? null;
+    let refuseLeftS: number | null = null;
+    if (order?.state === 'assigned' && order.assignedAt) refuseLeftS = Math.max(0, Math.round(Number(rule?.dispatch?.refuse_window_s ?? 300) - (Date.now() - new Date(order.assignedAt).getTime()) / 1000));
+    // продолжение поездки: если последний заказ водителя закрыт меньше 20 минут назад и ещё не продолжен
+    const last = order
+      ? null
+      : (
+          await this.db.query(
+            `SELECT o.id, o.total, o.finished_at FROM orders o WHERE o.driver_id=$1 AND o.state='done' AND o.finished_at > now() - interval '20 minutes'
+               AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.continues_order_id = o.id AND x.state <> 'cancelled') ORDER BY o.finished_at DESC LIMIT 1`,
+            [who.id],
+          )
+        ).rows[0];
+    const today = (
+      await this.db.query(
+        `SELECT count(*) AS n, COALESCE(sum(total), 0) AS total FROM orders WHERE driver_id=$1 AND state='done'
+           AND finished_at >= ((now() AT TIME ZONE 'Asia/Tashkent')::date::timestamp AT TIME ZONE 'Asia/Tashkent')`,
+        [who.id],
+      )
+    ).rows[0];
     return {
       id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, phone: d.phone, online: d.online, balance: Number(d.balance),
-      group: rule?.group_name ?? null, commissionPercent: Number(rule?.percent ?? 0), commissionFixed: Number(rule?.fixed ?? 0),
-      position: d.lat == null ? null : { lat: d.lat, lon: d.lon }, order, offerLeftS, air,
+      group: rule?.group_name ?? null, commissionPercent: Number(rule?.percent ?? 0), commissionFixed: Number(rule?.fixed ?? 0), minBalance: Number(rule?.dispatch?.min_balance ?? -5000),
+      position: d.lat == null ? null : { lat: d.lat, lon: d.lon }, order, offerLeftS, refuseLeftS, air, tariff,
+      canContinue: last ? { id: Number(last.id), total: Number(last.total), finishedAt: last.finished_at } : null,
+      today: { orders: Number(today.n), total: Number(today.total) },
     };
   }
 }

@@ -54,6 +54,11 @@ case "$action" in
     echo $! > mapdata/build.pid
     echo "сборка карты запущена, журнал: mapdata/build.log"
     ;;
+  geo-import)
+    # свои геоданные из файла карты: улицы, дома, места (таблица geo_objects). Идёт 1-3 минуты.
+    run docker compose exec -T api node geo-import.mjs /mapdata/uzbekistan.osm.pbf
+    run docker compose exec -T db psql -U tarvuz -d tarvuz_taxi -Atc "SELECT kind || ': ' || count(*) FROM geo_objects GROUP BY kind ORDER BY 1"
+    ;;
   map-status)
     if [ -f mapdata/build.pid ] && kill -0 "$(cat mapdata/build.pid)" 2>/dev/null; then echo "сборка идёт"; else echo "сборка не идёт"; fi
     grep '^===' mapdata/build.log 2>/dev/null | tail -n 8 || true
@@ -87,7 +92,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, geo-import, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac

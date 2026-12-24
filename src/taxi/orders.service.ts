@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  activeTimeSurcharges, Actor, calculate, Candidate, driverDelta, Fix, haversineM, measure, Order, rank, Receipt,
-  State, Surcharge, Tariff, tariffFromJson, TransitionError,
+  activeTimeSurcharges, Actor, calculate, calculateContinuation, Candidate, driverDelta, Fix, haversineM, measure, Order, pointInPolygon, rank, Receipt,
+  segmentsOfLine, State, Surcharge, Tariff, tariffFromJson, TransitionError, TripMeter, TripSegment,
 } from '../core';
 import { Db, DbService } from '../db/db.service';
 import { Notifier } from '../realtime/notifier';
@@ -25,6 +25,10 @@ export interface CreateOrderDto {
   attributes?: string[];
   /** расстояние по дорогам, если его посчитал сервер маршрутов; иначе берётся прямая с поправкой */
   routeKm?: number;
+  /** линия пути [широта, долгота]: по ней путь делится на город и загород */
+  routeLine?: [number, number][];
+  /** к какому времени подать машину (ISO). Если до этого времени далеко, заказ ждёт как предварительный. */
+  pickupAt?: string;
 }
 
 export interface FinishDto {
@@ -34,6 +38,19 @@ export interface FinishDto {
   payMethod?: 'cash' | 'card';
   /** сумма, которую показал телефон водителя: расхождение с расчётом сервера отправляет заказ на проверку */
   appTotal?: number;
+}
+
+/** Показания для примерной стоимости до поездки: длина пути по дороге (или прямая с поправкой), разложенная по зонам тарифа. */
+export function estimateTrip(tariff: Tariff, a: { lat: number; lon: number }, b: { lat: number; lon: number }, routeKm?: number, routeLine?: [number, number][]): TripMeter {
+  const km = routeKm != null && routeKm > 0 ? routeKm : (haversineM(a.lat, a.lon, b.lat, b.lon) / 1000) * 1.3;
+  const poly = tariff.cityPolygon;
+  if (!poly) return { cityKm: km };
+  const line: [number, number][] = routeLine && routeLine.length > 1 ? routeLine : Array.from({ length: 41 }, (_, i) => [a.lat + ((b.lat - a.lat) * i) / 40, a.lon + ((b.lon - a.lon) * i) / 40] as [number, number]);
+  const segs = segmentsOfLine(line, (lat, lon) => pointInPolygon(lat, lon, poly));
+  const total = segs.reduce((x, y) => x + y.km, 0);
+  if (!(total > 0)) return { cityKm: km };
+  const k = km / total; // длина линии подгоняется под длину пути
+  return { segments: segs.map((x) => ({ zone: x.zone, km: x.km * k })) };
 }
 
 type Packed = [number, number, number, number | null, number];
@@ -70,6 +87,7 @@ export const DISPATCH_DEFAULTS = {
   offer_timeout_s: 15, // сколько секунд водитель думает
   max_offers: 3, // скольким водителям по очереди предлагается заказ до эфира
   min_balance: -5000, // при балансе ниже этого водитель заказов не получает и не берёт
+  prelim_lead_min: 15, // за сколько минут до времени подачи предварительный заказ уходит водителям
   refuse_window_s: 300, // после принятия отказаться можно только в это время
   air_radius_m: 8000, // свободные заказы видны и доступны водителю в этом радиусе
 };
@@ -107,7 +125,7 @@ export class OrdersService {
 
   private createTx(dto: CreateOrderDto, phone: string, requestId: string | null, operatorId?: number): Promise<number> {
     return this.db.tx(async (db) => {
-      const group = (await db.query('SELECT id, service_id, tariff_id FROM crew_groups WHERE id=$1 AND service_id=$2', [dto.groupId, dto.serviceId])).rows[0];
+      const group = (await db.query('SELECT id, service_id, tariff_id, dispatch FROM crew_groups WHERE id=$1 AND service_id=$2', [dto.groupId, dto.serviceId])).rows[0];
       if (!group) throw new BadRequestException('группа экипажей не найдена');
       const client = (
         await db.query(
@@ -121,24 +139,37 @@ export class OrdersService {
       const { surcharges, required } = await this.attributeSurcharges(db, dto.serviceId, dto.attributes ?? []);
       const tariff = await this.tariff(db, group.tariff_id);
       const now = new Date();
+      let pickupAt: Date | null = null;
+      if (dto.pickupAt) {
+        pickupAt = new Date(dto.pickupAt);
+        if (Number.isNaN(pickupAt.getTime())) throw new BadRequestException('время подачи указано неверно');
+        if (pickupAt.getTime() < now.getTime() - 5 * 60_000) throw new BadRequestException('время подачи уже прошло');
+        if (pickupAt.getTime() > now.getTime() + 30 * 86400_000) throw new BadRequestException('время подачи дальше 30 дней');
+      }
       let estimate: number | null = null;
       const { pickup: a, destination: b } = dto;
       if (a.lat != null && a.lon != null && b?.lat != null && b?.lon != null) {
-        const km = dto.routeKm != null && dto.routeKm > 0 ? dto.routeKm : (haversineM(a.lat, a.lon, b.lat, b.lon) / 1000) * ROAD_FACTOR;
-        estimate = calculate(tariff, { cityKm: km }, [...activeTimeSurcharges(tariff, now), ...surcharges]).total;
+        estimate = calculate(tariff, estimateTrip(tariff, { lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon }, dto.routeKm, dto.routeLine), [...activeTimeSurcharges(tariff, pickupAt ?? now), ...surcharges]).total;
       }
       const row = (
         await db.query(
           `INSERT INTO orders (service_id, group_id, tariff_id, client_id, contact_phone, passenger, source, pickup_text, pickup_lat, pickup_lon,
-                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at, required_attrs, request_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+                               dest_text, dest_lat, dest_lon, comment, surcharges, estimate, created_at, required_attrs, request_id, pickup_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
           [dto.serviceId, dto.groupId, group.tariff_id, client.id, dto.contactPhone ? normPhone(dto.contactPhone) : null, dto.passenger ?? null,
             dto.source ?? 'phone', a.text, a.lat ?? null, a.lon ?? null, b?.text ?? null, b?.lat ?? null, b?.lon ?? null, dto.comment ?? null,
-            JSON.stringify(surcharges), estimate, now, required, requestId],
+            JSON.stringify(surcharges), estimate, now, required, requestId, pickupAt],
         )
       ).rows[0];
-      await this.move(db, row.id, State.SEARCHING, operatorId ? Actor.OPERATOR : Actor.SYSTEM, { actorId: operatorId });
-      await this.dispatch(db, row.id);
+      const who = operatorId ? Actor.OPERATOR : Actor.SYSTEM;
+      const lead = Number(({ ...DISPATCH_DEFAULTS, ...(group.dispatch ?? {}) }).prelim_lead_min);
+      if (pickupAt && pickupAt.getTime() - now.getTime() > lead * 60_000) {
+        // до времени подачи далеко: заказ ждёт как предварительный и уйдёт водителям сам (activatePreliminary)
+        await this.move(db, row.id, State.PRELIMINARY, who, { actorId: operatorId });
+      } else {
+        await this.move(db, row.id, State.SEARCHING, who, { actorId: operatorId });
+        await this.dispatch(db, row.id);
+      }
       return Number(row.id);
     });
   }
@@ -245,7 +276,8 @@ export class OrdersService {
       const stored = ((await db.query('SELECT points FROM tracks WHERE order_id=$1', [orderId])).rows[0]?.points ?? []) as Packed[];
       const fixes = unpack(stored);
       const tariff = await this.tariff(db, o.tariff_id);
-      const meter = measure(fixes, { idleSpeedKmh: tariff.idleSpeedKmh ?? 5 });
+      const poly = tariff.cityPolygon;
+      const meter = measure(fixes, { idleSpeedKmh: tariff.idleSpeedKmh ?? 5 }, poly ? (lat, lon) => pointInPolygon(lat, lon, poly) : undefined);
 
       const now = Date.now();
       const started = o.started_at ? new Date(o.started_at).getTime() : now;
@@ -254,12 +286,15 @@ export class OrdersService {
       const askedStop = Number.isFinite(dto.stopMin) ? Math.max(0, dto.stopMin as number) : 0;
       const stopMin = Math.min(askedStop, tripMin + 1);
 
-      const surcharges: Surcharge[] = [...activeTimeSurcharges(tariff, new Date(o.created_at)), ...(o.surcharges as Surcharge[])];
-      const receipt: Receipt = calculate(
-        tariff,
-        { cityKm: meter.cityKm, countryKm: meter.countryKm, segments: meter.segments, idleMin: meter.idleS / 60, waitMin, stopMin },
-        surcharges,
-      );
+      const trip: TripMeter = { cityKm: meter.cityKm, countryKm: meter.countryKm, segments: meter.segments, idleMin: meter.idleS / 60, waitMin, stopMin };
+      let receipt: Receipt;
+      if (o.continues_order_id != null) {
+        // продолжение закрытого по ошибке заказа: без посадки и минимума, цена км продолжается с прежнего места
+        const prev = (await db.query('SELECT meter FROM orders WHERE id=$1', [o.continues_order_id])).rows[0];
+        receipt = calculateContinuation(tariff, ((prev?.meter?.segments ?? []) as TripSegment[]), trip, o.surcharges as Surcharge[]);
+      } else {
+        receipt = calculate(tariff, trip, [...activeTimeSurcharges(tariff, new Date(o.pickup_at ?? o.created_at)), ...(o.surcharges as Surcharge[])]);
+      }
 
       // причины, по которым заказ должен посмотреть оператор
       const reasons: string[] = [];
@@ -324,6 +359,97 @@ export class OrdersService {
       }
     });
     return { ok: true };
+  }
+
+  /**
+   * Заказ «с бордюра»: водитель сам взял клиента на улице. Считается по тарифу его группы, таксометр идёт сразу.
+   * continueOf: водитель по ошибке закрыл заказ и везёт того же клиента дальше; тогда посадка второй раз не берётся.
+   */
+  async street(driverId: number, body: { lat?: number; lon?: number; text?: string; continueOf?: number }) {
+    const num = (v: unknown, max: number) => (v != null && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= max ? Number(v) : null);
+    const lat = num(body?.lat, 90), lon = num(body?.lon, 180);
+    const id = await this.db.tx(async (db) => {
+      const d = (await db.query('SELECT service_id, group_id, active, online, busy_order_id, balance FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+      if (!d || !d.active) throw new NotFoundException('водитель не найден');
+      if (!d.online) throw new ConflictException('сначала выйдите на линию');
+      if (d.busy_order_id != null) throw new ConflictException('у вас уже есть заказ');
+      const rules = await this.rules(db, d.group_id);
+      if (Number(d.balance) < rules.min_balance) throw new ConflictException(`баланс ниже ${rules.min_balance}: пополните счёт`);
+      let groupId = d.group_id as number;
+      let tariffId = (await db.query('SELECT tariff_id FROM crew_groups WHERE id=$1', [groupId])).rows[0].tariff_id as number;
+      let clientId: number;
+      let surcharges: Surcharge[] = [];
+      let dest: { text: string | null; lat: number | null; lon: number | null } = { text: null, lat: null, lon: null };
+      if (body?.continueOf != null) {
+        const prev = (
+          await db.query(
+            `SELECT id, client_id, group_id, tariff_id, surcharges, dest_text, dest_lat, dest_lon FROM orders
+             WHERE id=$1 AND driver_id=$2 AND state='done' AND finished_at > now() - interval '20 minutes'`,
+            [Number(body.continueOf), driverId],
+          )
+        ).rows[0];
+        if (!prev) throw new ConflictException('продолжить можно только свой заказ, закрытый не больше 20 минут назад');
+        if ((await db.query(`SELECT 1 FROM orders WHERE continues_order_id=$1 AND state <> 'cancelled'`, [prev.id])).rowCount) throw new ConflictException('этот заказ уже продолжен');
+        groupId = prev.group_id; tariffId = prev.tariff_id; clientId = Number(prev.client_id);
+        surcharges = (prev.surcharges as Surcharge[]).filter((x) => (x.percent ?? 0) > 0).map((x) => ({ name: x.name, percent: x.percent }));
+        dest = { text: prev.dest_text, lat: prev.dest_lat, lon: prev.dest_lon };
+      } else {
+        clientId = Number((await db.query(`INSERT INTO clients (phone, name) VALUES ('street', 'С улицы') ON CONFLICT (phone) DO UPDATE SET name = clients.name RETURNING id`)).rows[0].id);
+      }
+      const text = (String(body?.text ?? '').trim() || (body?.continueOf != null ? 'Продолжение поездки' : 'С улицы')).slice(0, 200);
+      const row = (
+        await db.query(
+          `INSERT INTO orders (service_id, group_id, tariff_id, client_id, source, pickup_text, pickup_lat, pickup_lon, dest_text, dest_lat, dest_lon, surcharges, continues_order_id)
+           VALUES ($1,$2,$3,$4,'street',$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+          [d.service_id, groupId, tariffId, clientId, text, lat, lon, dest.text, dest.lat, dest.lon, JSON.stringify(surcharges), body?.continueOf != null ? Number(body.continueOf) : null],
+        )
+      ).rows[0];
+      await this.move(db, row.id, State.IN_TRIP, Actor.DRIVER, { actorId: driverId, driverId });
+      await db.query('UPDATE orders SET assigned_at = now(), started_at = now() WHERE id=$1', [row.id]);
+      await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [driverId, row.id]);
+      return Number(row.id);
+    });
+    return this.announce(id);
+  }
+
+  /** Предварительные заказы, до времени подачи которых осталось меньше положенного, уходят водителям. Вызывается по таймеру. */
+  async activatePreliminary(): Promise<number> {
+    const due = (
+      await this.db.query(
+        `SELECT o.id FROM orders o JOIN crew_groups g ON g.id = o.group_id
+         WHERE o.state='preliminary' AND o.pickup_at <= now() + make_interval(mins => COALESCE((g.dispatch->>'prelim_lead_min')::int, $1))`,
+        [DISPATCH_DEFAULTS.prelim_lead_min],
+      )
+    ).rows;
+    for (const r of due) {
+      await this.act(Number(r.id), async (db, o) => {
+        if (o.state !== State.PRELIMINARY) return;
+        await this.move(db, Number(r.id), State.SEARCHING, Actor.SYSTEM);
+        await this.dispatch(db, Number(r.id));
+      }).catch(() => undefined);
+    }
+    return due.length;
+  }
+
+  /** Оператор посмотрел заказ, отмеченный на проверку, и снял отметку. Сумма заказа не меняется. */
+  async reviewDone(orderId: number) {
+    await this.db.query('UPDATE orders SET needs_review=false WHERE id=$1', [orderId]);
+    return this.get(orderId);
+  }
+
+  /** Заказы службы за сутки по времени Ташкента: для журнала заказов в управлении. */
+  async byDate(serviceId: number, day: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new BadRequestException('дата в виде ГГГГ-ММ-ДД');
+    const rows = (
+      await this.db.query(
+        `SELECT o.*, c.phone AS client_phone, c.name AS client_name, d.full_name AS driver_name, d.callsign AS driver_callsign, d.car AS driver_car
+         FROM orders o JOIN clients c ON c.id = o.client_id LEFT JOIN drivers d ON d.id = o.driver_id
+         WHERE o.service_id=$1 AND o.created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Tashkent') AND o.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'Asia/Tashkent')
+         ORDER BY o.id DESC LIMIT 2000`,
+        [serviceId, day],
+      )
+    ).rows;
+    return rows.map(view);
   }
 
   // ---------- действия оператора и клиента ----------
@@ -598,7 +724,7 @@ function view(o: any) {
     groupId: o.group_id as number,
     state: o.state as State,
     source: o.source,
-    client: { phone: o.client_phone, name: o.client_name },
+    client: { phone: o.client_phone === 'street' ? '' : o.client_phone, name: o.client_name },
     contactPhone: o.contact_phone,
     passenger: o.passenger,
     pickup: { text: o.pickup_text, lat: o.pickup_lat, lon: o.pickup_lon },
@@ -618,6 +744,12 @@ function view(o: any) {
     reviewReasons: o.review_reasons as string[],
     cancelReason: o.cancel_reason,
     createdAt: o.created_at,
+    pickupAt: o.pickup_at,
+    assignedAt: o.assigned_at,
+    arrivedAt: o.arrived_at,
+    startedAt: o.started_at,
+    tariffId: o.tariff_id as number,
+    continuesOrderId: n(o.continues_order_id),
     finishedAt: o.finished_at,
   };
 }

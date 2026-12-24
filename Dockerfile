@@ -13,6 +13,7 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/db ./db
 COPY --from=build --chown=node:node /app/seed ./seed
 COPY --from=build --chown=node:node /app/web ./web
+COPY --from=build --chown=node:node /app/scripts/geo-import.mjs ./geo-import.mjs
 COPY --from=build --chown=node:node /app/package.json ./
 USER node
 EXPOSE 3100

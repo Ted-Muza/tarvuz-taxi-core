@@ -480,4 +480,77 @@ describeDb('заказы на базе данных', () => {
     fixes[5] = { ...fixes[5], mock: true };
     expect((await orders.finish(o.id, near, { fixes })).needsReview).toBe(true);
   });
+  it('заказ с бордюра: водитель берёт клиента сам, сумма по тарифу его группы, комиссия та же', async () => {
+    const usual = await order();
+    await at(usual.id, DAY);
+    const a = await drive(usual.id, near, 2);
+    const st = await orders.street(far, { lat: A.lat, lon: A.lon, text: 'Навоий кўчаси' });
+    expect(st.state).toBe(State.IN_TRIP);
+    expect(st.source).toBe('street');
+    expect(st.driver?.id).toBe(far);
+    expect((await driver(far)).busy_order_id).toBe(String(st.id));
+    await expect(orders.street(far, {})).rejects.toThrow('уже есть заказ');
+    await at(st.id, DAY);
+    const b = await orders.finish(st.id, far, { fixes: track(2) });
+    expect(b.state).toBe(State.DONE);
+    expect(b.total).toBe(a.total);
+    expect(Number((await driver(far)).balance)).toBe(-Math.round(b.total! * 0.1));
+    expect((await driver(far)).busy_order_id).toBeNull();
+  });
+
+  it('продолжение закрытого по ошибке заказа: без посадки, цена километра продолжается', async () => {
+    const first = await order();
+    await at(first.id, DAY);
+    const a = await drive(first.id, near, 2);
+    await expect(orders.street(far, { continueOf: first.id })).rejects.toThrow('только свой заказ');
+    const next = await orders.street(near, { continueOf: first.id });
+    expect(next.continuesOrderId).toBe(first.id);
+    expect(next.destination?.text).toBe(B.text);
+    const b = await orders.finish(next.id, near, { fixes: track(1) });
+    expect(b.receipt.boarding).toBe(0);
+    expect(b.total).toBeGreaterThanOrEqual(3000); // третий километр по 3 000, без посадки и минимума
+    expect(b.total).toBeLessThanOrEqual(3100);
+    expect(b.total!).toBeLessThan(a.total!);
+    await expect(orders.street(near, { continueOf: first.id })).rejects.toThrow('уже продолжен');
+  });
+
+  it('предварительный заказ ждёт своего времени и сам уходит водителю за 15 минут до подачи', async () => {
+    const o = await order({ pickupAt: new Date(Date.now() + 2 * 3600e3).toISOString() });
+    expect(o.state).toBe(State.PRELIMINARY);
+    expect((await driver(near)).busy_order_id).toBeNull();
+    expect(await orders.activatePreliminary()).toBe(0);
+    await db.query(`UPDATE orders SET pickup_at = now() + interval '10 minutes' WHERE id=$1`, [o.id]);
+    expect(await orders.activatePreliminary()).toBe(1);
+    const after = await orders.get(o.id);
+    expect(after.state).toBe(State.OFFERED);
+    expect(after.driver?.id).toBe(near);
+    await expect(order({ pickupAt: new Date(Date.now() - 3600e3).toISOString() })).rejects.toThrow('уже прошло');
+    // близкое время подачи: заказ сразу идёт в работу
+    await orders.cancel(o.id, Actor.OPERATOR, 'Тест');
+    const soon = await order({ pickupAt: new Date(Date.now() + 5 * 60e3).toISOString(), clientPhone: '90 000 00 02' });
+    expect(soon.state).toBe(State.OFFERED);
+  });
+
+  it('черта города: выезд за границу включает загородную посадку и цены', async () => {
+    const t = (await db.query('SELECT id, params FROM tariffs LIMIT 1')).rows[0];
+    const d = 0.005; // квадрат примерно 1,1 км со стороной вокруг адреса подачи
+    const poly = [[A.lat - d, A.lon - d], [A.lat + d, A.lon - d], [A.lat + d, A.lon + d], [A.lat - d, A.lon + d]];
+    await db.query('UPDATE tariffs SET params=$2 WHERE id=$1', [t.id, JSON.stringify({ ...t.params, city_polygon: poly })]);
+    try {
+      const inside = await order();
+      await at(inside.id, DAY);
+      const a = await drive(inside.id, near, 0.4);
+      expect(a.receipt.boarding).toBe(5000);
+      expect(a.meter.countryKm).toBe(0);
+      const out = await order({ clientPhone: '90 000 00 03' });
+      expect(out.estimate).toBeGreaterThan(0);
+      await at(out.id, DAY);
+      const b = await drive(out.id, near, 2);
+      expect(b.receipt.boarding).toBe(6000);
+      expect(b.meter.countryKm).toBeGreaterThan(1);
+      expect(b.meter.cityKm).toBeGreaterThan(0.4);
+    } finally {
+      await db.query('UPDATE tariffs SET params=$2 WHERE id=$1', [t.id, JSON.stringify(t.params)]);
+    }
+  });
 });

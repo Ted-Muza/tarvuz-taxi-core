@@ -25,6 +25,23 @@ export class RoutingService {
   private readonly cache = new Map<string, { at: number; route: Route }>();
   private downUntil = 0;
 
+  /** Название ближайшей дороги к точке (по своим данным карты): для адреса заказа с бордюра и точки, поставленной на карте. */
+  async nearestStreet(lat: number, lon: number): Promise<string | null> {
+    const base = process.env.OSRM_URL;
+    if (!base || process.env.NODE_ENV === 'test' || Date.now() < this.downUntil) return null;
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 2500);
+      const r = await fetch(`${base}/nearest/v1/driving/${lon},${lat}?number=3`, { signal: ctl.signal });
+      clearTimeout(timer);
+      const j: any = await r.json();
+      const hit = (j?.waypoints ?? []).find((w: any) => w.name && w.distance < 200);
+      return hit ? String(hit.name) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async route(a: { lat: number; lon: number }, b: { lat: number; lon: number }, steps = false, lang: 'ru' | 'uz' = 'ru'): Promise<Route> {
     const straight = haversineM(a.lat, a.lon, b.lat, b.lon) / 1000;
     const fallback: Route = { km: Math.round(straight * 1.3 * 100) / 100, minutes: Math.max(1, Math.round((straight * 1.3) / 0.5)), line: [[a.lat, a.lon], [b.lat, b.lon]], steps: [], approx: true };

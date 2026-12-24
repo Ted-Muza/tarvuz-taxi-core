@@ -41,4 +41,7 @@ docker compose --profile map up -d --force-recreate tiles osrm
 sleep 8
 docker compose --profile map ps tiles osrm
 echo
+step "геоданные для поиска адресов"
+docker compose exec -T api node geo-import.mjs /mapdata/uzbekistan.osm.pbf || echo "геоданные не загрузились: запустите действие geo-import"
+echo
 echo "=== $(date '+%H:%M:%S') ГОТОВО: карта и маршруты собраны ==="

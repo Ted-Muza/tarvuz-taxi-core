@@ -234,7 +234,20 @@ export class AdminController {
         [sid, term, all ? 2000 : 12],
       )
     ).rows;
-    return rows.map((p) => ({ id: p.id, name: p.name, alias: p.alias, kind: p.kind, lat: p.lat, lon: p.lon, uses: p.uses }));
+    const own = rows.map((p) => ({ id: p.id as number | null, name: p.name as string, alias: p.alias as string | null, kind: p.kind as string | null, city: null as string | null, lat: p.lat as number | null, lon: p.lon as number | null, uses: p.uses as number, source: 'own' }));
+    if (all || term.length < 2 || own.length >= 12) return own;
+    // затем свои геоданные (улицы, дома, места из карты), ближе к центру службы выше
+    const like = term.toLowerCase().replace(/[‘’ʻʼ`´]/g, "'").replace(/ё/g, 'е').replace(/\s+/g, ' ').replace(/[%_\\]/g, (m) => '\\' + m);
+    const center = ((await this.db.query('SELECT settings FROM services WHERE id=$1', [sid])).rows[0]?.settings?.center ?? { lat: 40.8087, lon: 69.1988 }) as { lat: number; lon: number };
+    const geo = (
+      await this.db.query(
+        `SELECT kind, name, alt, city, lat, lon FROM geo_objects WHERE search LIKE '%' || $1 || '%'
+         ORDER BY (search LIKE $1 || '%') DESC, round((((lat - $2) ^ 2 + ((lon - $3) * 0.76) ^ 2) * 400)::numeric, 0), (kind = 'place') DESC, length(name) LIMIT $4`,
+        [like, center.lat, center.lon, 12 - own.length],
+      )
+    ).rows;
+    const have = new Set(own.map((p) => p.name.toLowerCase()));
+    return [...own, ...geo.filter((g) => !have.has(String(g.name).toLowerCase())).map((g) => ({ id: null, name: g.name, alias: g.alt, kind: g.kind, city: g.city, lat: g.lat, lon: g.lon, uses: 0, source: 'map' }))];
   }
 
   /**
