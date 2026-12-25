@@ -65,6 +65,10 @@ case "$action" in
     run docker compose exec -T db psql -U tarvuz -d tarvuz_taxi -Atc "SELECT 'у Буки ' || kind || ': ' || count(*) FROM geo_objects WHERE abs(lat - 40.8087) < 0.055 AND abs(lon - 69.1988) < 0.072 GROUP BY kind ORDER BY 1"
     run docker compose exec -T db psql -U tarvuz -d tarvuz_taxi -Atc "SELECT kind || ' | ' || name || ' | ' || COALESCE(city, '') FROM geo_objects WHERE abs(lat - 40.8087) < 0.03 AND abs(lon - 69.1988) < 0.04 AND kind IN ('street', 'poi') ORDER BY kind, name LIMIT 40"
     ;;
+  trip-check)
+    # последние завершённые поездки: что записал телефон и как посчитал сервер (только числа, без координат и имён)
+    run docker compose exec -T api node trip-check.mjs 8
+    ;;
   map-status)
     if [ -f mapdata/build.pid ] && kill -0 "$(cat mapdata/build.pid)" 2>/dev/null; then echo "сборка идёт"; else echo "сборка не идёт"; fi
     grep '^===' mapdata/build.log 2>/dev/null | tail -n 8 || true
@@ -98,7 +102,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, geo-import, geo-check, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, geo-import, geo-check, trip-check, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac
