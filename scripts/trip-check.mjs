@@ -56,6 +56,52 @@ function replay(fixes, idleKmh, windowS, maxAccM = 30) {
   return { rawKm: rawM / 1000, paidKm: paidM / 1000, idleKm: idleM / 1000, idleS, movingS };
 }
 
+/**
+ * Медленные участки поездки: подряд идущие шаги со скоростью ниже порога. По ним видно, какое правило простоя
+ * даёт те же секунды и метры, что показал Такси Мастер. Печатаются только длительности и метры.
+ */
+function slowEpisodes(fixes, idleKmh, maxAccM = 30) {
+  const good = fixes.filter((f) => (f.accuracyM ?? 10) <= maxAccM);
+  const steps = [];
+  for (let i = 1; i < good.length; i++) {
+    const dt = good[i].t - good[i - 1].t;
+    if (dt <= 0) continue;
+    const d = haversineM(good[i - 1].lat, good[i - 1].lon, good[i].lat, good[i].lon);
+    const v = (d / dt) * 3.6;
+    if (v > 160) continue;
+    steps.push({ at: good[i].t - good[0].t, dt, d, v });
+  }
+  const bands = [[0, 0.5], [0.5, 1], [1, 2], [2, 3], [3, 4], [4, 5]].map(([a, b]) => {
+    const x = steps.filter((s) => s.v >= a && s.v < b);
+    return `${a}-${b} км/ч: ${Math.round(x.reduce((q1, s) => q1 + s.dt, 0))} с, ${f1(x.reduce((q1, s) => q1 + s.d, 0))} м`;
+  });
+  const episodes = [];
+  let cur = null;
+  for (const s of steps) {
+    if (s.v < idleKmh) {
+      if (!cur) cur = { at: s.at - s.dt, dur: 0, path: 0, parts: [] };
+      cur.dur += s.dt;
+      cur.path += s.d;
+      cur.parts.push({ end: cur.dur, d: s.d });
+    } else if (cur) {
+      episodes.push(cur);
+      cur = null;
+    }
+  }
+  if (cur) episodes.push(cur);
+  const delays = [10, 20, 30, 45, 60, 90, 120].map((x) => {
+    let t = 0;
+    let m = 0;
+    for (const e of episodes) {
+      if (e.dur <= x) continue;
+      t += e.dur - x;
+      for (const part of e.parts) if (part.end > x) m += part.d;
+    }
+    return `после ${x} с: ${Math.round(t)} с, ${f1(m)} м`;
+  });
+  return { bands, episodes, delays };
+}
+
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
 try {
@@ -112,7 +158,13 @@ try {
     console.log(`  от центра службы: начало ${f1(dist[0])} км, конец ${f1(dist[dist.length - 1])} км, ближе всего ${f1(Math.min(...dist))} км, дальше всего ${f1(Math.max(...dist))} км`);
     const now = measure(fixes, { idleSpeedKmh: idleKmh }, poly ? (lat, lon) => pointInPolygon(lat, lon, poly) : undefined);
     console.log(`пересчёт нынешним таксометром: всего ${f3(now.totalKm)} км, движение ${Math.round(now.movingS)} с, простой ${Math.round(now.idleS)} с`);
-    for (const w of [3, 5, 8]) {
+    if (fixes.length >= 200) {
+      const e = slowEpisodes(fixes, idleKmh);
+      console.log(`шаги по скорости (от точки до точки): ${e.bands.join('; ')}`);
+      console.log(`медленных участков (ниже ${idleKmh} км/ч подряд): ${e.episodes.length}; дольше 5 с: ` + e.episodes.filter((x) => x.dur > 5).map((x) => `${f1(x.at / 60)} мин: ${Math.round(x.dur)} с, ${f1(x.path)} м`).join(' | '));
+      console.log(`если простой начинается с задержкой: ${e.delays.join('; ')}`);
+    }
+    for (const w of [1, 3, 5, 8]) {
       const x = replay(fixes, idleKmh, w);
       console.log(`как у Такси Мастер (скорость за ${w} с): общий путь ${f3(x.rawKm)} км, в оплату ${f3(x.paidKm)} км, на простое ${f3(x.idleKm)} км за ${Math.round(x.idleS)} с`);
     }
