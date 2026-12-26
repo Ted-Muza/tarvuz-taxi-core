@@ -281,7 +281,7 @@
   function style(night) {
     var c = night
       ? { bg: '#172027', res: '#1B252C', green: '#1D3229', water: '#0E2A40', bld: '#222E36', bldLine: '#2C3A44', road: '#3A4852', major: '#58636B', moto: '#6B5E3A', cas: '#0F171D', casM: '#0F171D', rail: '#4A545B', path: '#33414A', text: '#D6E0DA', halo: '#172027', place: '#EEF3F0' }
-      : { bg: '#EEF1EC', res: '#E8EBE4', green: '#CFE6C4', water: '#A9D2F2', bld: '#DDD8CE', bldLine: '#C9C2B4', road: '#FFFFFF', major: '#FFE9A8', moto: '#FFD27A', cas: '#C3CAC2', casM: '#DFB65C', rail: '#B5B5B5', path: '#D9DDD6', text: '#34443C', halo: '#FFFFFF', place: '#1F2A24' };
+      : { bg: '#E6EAE1', res: '#DEE3D8', green: '#C4DEB7', water: '#9CCBF0', bld: '#D5CEC1', bldLine: '#B9B09F', road: '#FFFFFF', major: '#FFE08A', moto: '#FFC861', cas: '#A3AEA3', casM: '#CFA23F', rail: '#A9A9A9', path: '#BFC7BC', text: '#26342D', halo: '#FFFFFF', place: '#18221D' };
     // подписи: по-русски, когда выбран русский; иначе латиницей, если она есть в данных карты
     var name = ['coalesce', ['get', LANG === 'uz' ? 'name:latin' : 'name:ru'], ['get', 'name']];
     var w = function (stops) { var a = ['interpolate', ['exponential', 1.5], ['zoom']]; stops.forEach(function (s) { a.push(s[0], s[1]); }); return a; };
@@ -334,7 +334,7 @@
     map.touchZoomRotate.disableRotation();
     map.on('style.load', function () { ready = true; overlays(); drawRoute(); if (last) { paint(); camera(0); } });
     // водитель сам двинул карту: ведение отпускает её, пока он не нажмёт «вернуться»
-    map.on('movestart', function (e) { if (e.originalEvent && follow) setFollow(false); });
+    map.on('movestart', function (e) { if (e.originalEvent && (follow || overview)) { overview = false; setFollow(false); } });
     var failed = 0;
     map.on('error', function (e) { if (!ready && ++failed > 2) fail(e && e.error && e.error.message); });
     freePuck = new maplibregl.Marker({ element: el('mk-puck', PUCK), rotationAlignment: 'map', pitchAlignment: 'map' });
@@ -400,6 +400,8 @@
     follow = on;
     if (on) overview = false;
     $('b-center').style.display = on ? 'none' : 'flex';
+    $('b-over').style.background = overview ? 'var(--route)' : '';
+    $('b-over').style.color = overview ? '#fff' : '';
     if (on && last) camera(500);
     else if (last) camera(0);
   }
@@ -407,6 +409,8 @@
     overview = true;
     follow = false;
     $('b-center').style.display = 'flex';
+    $('b-over').style.background = 'var(--route)';
+    $('b-over').style.color = '#fff';
     $('puck').style.display = 'none';
     if (!ready) return;
     var pts = [];
