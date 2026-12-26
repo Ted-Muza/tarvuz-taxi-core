@@ -8,7 +8,7 @@ on:
         description: Что сделать на сервере
         type: choice
         required: true
-        options: [status, check-https, deploy, logs, logs-caddy, map-build, map-status, geo-import, geo-check, trip-check, route-sample, backup-now, verify-backup, update-os, reboot, revoke-sessions]
+        options: [status, check-https, deploy, deploy-web, logs, logs-caddy, map-build, map-status, geo-import, geo-check, trip-check, route-sample, backup-now, verify-backup, update-os, reboot, revoke-sessions]
 concurrency: server-ops
 permissions:
   contents: read
@@ -47,6 +47,8 @@ jobs:
             for u in /operator/driver.html; do curl -sS -m 20 -o /dev/null -w "$u код ответа: %{http_code}, байт: %{size_download}\n" "$PUBLIC_URL$u" >> out.txt 2>&1; done
           elif [ "$ACTION" = deploy ]; then
             git archive --format=tar HEAD | $SSH deploy > out.txt 2>&1
+          elif [ "$ACTION" = deploy-web ]; then
+            git archive --format=tar HEAD web | $SSH deploy-web > out.txt 2>&1
           else
             $SSH "$ACTION" > out.txt 2>&1
           fi

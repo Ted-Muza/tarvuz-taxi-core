@@ -325,18 +325,18 @@
   var PIN = '<svg viewBox="0 0 36 46"><path d="M18 45C18 45 3 27 3 17a15 15 0 0 1 30 0c0 10-15 28-15 28Z" fill="#D62839" stroke="#fff" stroke-width="2.5"/><circle cx="18" cy="17" r="6" fill="#fff"/></svg>';
   function el(cls, html) { var d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
   function initMap() {
-    if (!window.maplibregl) return fail();
+    if (!window.maplibregl) return fail('maplibre');
     try {
       map = new maplibregl.Map({ container: 'map', style: style(NIGHT), center: [69.1988, 40.8087], zoom: 14, attributionControl: false, maxPitch: 60, dragRotate: false, pitchWithRotate: false, touchPitch: false, fadeDuration: 120 });
     } catch (e) {
-      return fail();
+      return fail(e && e.message);
     }
     map.touchZoomRotate.disableRotation();
     map.on('style.load', function () { ready = true; overlays(); drawRoute(); if (last) { paint(); camera(0); } });
     // водитель сам двинул карту: ведение отпускает её, пока он не нажмёт «вернуться»
     map.on('movestart', function (e) { if (e.originalEvent && follow) setFollow(false); });
     var failed = 0;
-    map.on('error', function (e) { if (!ready && ++failed > 2) fail(); });
+    map.on('error', function (e) { if (!ready && ++failed > 2) fail(e && e.error && e.error.message); });
     freePuck = new maplibregl.Marker({ element: el('mk-puck', PUCK), rotationAlignment: 'map', pitchAlignment: 'map' });
     pin = new maplibregl.Marker({ element: el('mk-pin', PIN), anchor: 'bottom' });
     $('puck').innerHTML = PUCK;
@@ -420,11 +420,11 @@
     map.fitBounds(b, { padding: { top: 120, bottom: 110, left: 50, right: 70 }, pitch: 0, bearing: 0, duration: 600, maxZoom: 16.5 });
     if (last) freePuck.setLngLat([last.show[1], last.show[0]]).setRotation(last.brg).addTo(map);
   }
-  function fail() {
+  function fail(why) {
     $('fail').style.display = 'flex';
-    $('fail-t').textContent = T('Карта на этом телефоне не открылась. Откройте маршрут в другом навигаторе.', 'Bu telefonda xarita ochilmadi. Yo‘nalishni boshqa navigatorda oching.');
+    $('fail-t').textContent = T('Карта на этом телефоне не открылась. Откройте маршрут в другом навигаторе.', 'Bu telefonda xarita ochilmadi. Yo‘nalishni boshqa navigatorda oching.') + (DEMO && why ? ' [' + String(why).slice(0, 300) + ']' : '');
     $('fail-b').textContent = T('Другой навигатор', 'Boshqa navigator');
-    post({ type: 'fail' });
+    post({ type: 'fail', why: why ? String(why).slice(0, 200) : '' });
   }
 
   // ---------- кнопки ----------

@@ -35,6 +35,13 @@ case "$action" in
     run docker compose ps
     run docker image prune -f
     ;;
+  deploy-web)
+    # только страницы (папка web): приходят архивом и кладутся в работающую службу без пересборки и перезапуска,
+    # водители на линии этого не замечают. Полная выкладка (deploy) потом собирает образ с теми же файлами.
+    if [ "${OPS_DRY:-}" = 1 ]; then cat > /dev/null; echo "[проба] распаковка страниц"; else tar -x --no-same-owner -C "$APP_DIR" web; fi
+    run docker compose cp web/. api:/app/web/
+    health
+    ;;
   logs)
     run docker compose logs --tail 60 --no-log-prefix api
     ;;
@@ -106,7 +113,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, geo-import, geo-check, trip-check, route-sample, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, deploy-web, logs, logs-caddy, dump, map-build, map-status, geo-import, geo-check, trip-check, route-sample, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac
