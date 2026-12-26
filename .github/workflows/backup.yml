@@ -41,8 +41,10 @@ jobs:
           age -R ops/backup-recipients.txt -o backup.age dump.sql.gz
           rm -f dump.sql.gz
           new=$(stat -c %s backup.age)
-          # копия вдвое меньше предыдущей: возможно, данные на сервере стёрты; не сохраняем, предыдущие остаются
-          prev=$(curl -fsS -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts?per_page=1" | python3 -c "import sys,json; a=json.load(sys.stdin)['artifacts']; print(a[0]['size_in_bytes'] if a else 0)")
+          # копия вдвое меньше предыдущей: возможно, данные на сервере стёрты; не сохраняем, предыдущие остаются.
+          # Сравнивается только с прошлой копией базы (tarvuz-taxi-db-…), а не с любым последним файлом репозитория:
+          # иначе после сборки программы операторской (сотни мегабайт) каждая копия считалась «вдвое меньше» и не сохранялась.
+          prev=$(curl -fsS -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts?per_page=100" | python3 -c "import sys,json; a=[x for x in json.load(sys.stdin)['artifacts'] if x['name'].startswith('tarvuz-taxi-db-') and not x['expired']]; a.sort(key=lambda x: x['created_at'], reverse=True); print(a[0]['size_in_bytes'] if a else 0)")
           echo "зашифрованная копия: $new байт, предыдущая: $prev"
           if [ "$prev" -gt 0 ] && [ $((new * 2)) -lt "$prev" ]; then echo "копия вдвое меньше предыдущей, нужна проверка человеком"; exit 1; fi
       - uses: actions/upload-artifact@v4
