@@ -19,14 +19,7 @@ async function section(s) {
   if (s === 'sum') return secSum(m, S);
   if (s === 'ord') return secOrd(m, S);
   if (s === 'drv') return secDrv(m);
-  if (s === 'tar') {
-    const list = await api('tariffs-full?serviceId=' + sid).catch(() => []);
-    if (cur !== 'tar') return;
-    m.innerHTML = head(tr('Тарифы и черта города', 'Tariflar va shahar chegarasi')) + (admin ? `<div class="box" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;max-width:900px"><label class="f" style="flex:1 1 200px">${tr('Новый тариф: название', 'Yangi tarif: nomi')}<input id="tn-name" placeholder="${tr('Комфорт', 'Komfort')}"></label><label class="f" style="flex:1 1 200px">${tr('Скопировать числа из', 'Raqamlarni nusxalash')}<select id="tn-from">${list.map((t) => `<option value="${t.id}">${esc(t.params.name || t.name)}</option>`).join('')}</select></label><button class="btn" id="tn-go">${tr('Создать тариф', 'Tarif yaratish')}</button></div>` : '') + list.map((t) => tariffBox(t)).join('');
-    list.forEach((t) => { tariffBind(t); boundaryInit(t); });
-    $('tn-go')?.addEventListener('click', async () => { if (await act(() => api('tariffs-new', 'POST', { serviceId: sid, name: $('tn-name').value, copyFrom: Number($('tn-from').value) }), tr('Тариф создан. Привяжите его к группе в разделе «Группы и правила».', 'Tarif yaratildi. Uni «Guruhlar va qoidalar» bo‘limida guruhga biriktiring.'))) section('tar'); });
-    return;
-  }
+  if (s === 'tar') return secTar(m);
   if (s === 'grp') return secGrp(m);
   if (s === 'set') return secSet(m);
   if (s === 'atr') return secAtr(m);
@@ -208,19 +201,38 @@ function drvImport() {
 }
 
 // ---------- тарифы ----------
+const stepRows = {};
+const kmPrices = (z) => [...(z.steps || []).map((x) => num(x.price)), num(z.price_after)].filter((x, i, a) => i === 0 || x !== a[i - 1]).join(' → ');
+const zoneLine = (z) => `${tr('мин.', 'min.')} ${num(z.min_cost) || 0}, ${tr('посадка', 'o‘tirish')} ${num(z.boarding) || 0}, ${tr('км', 'km')} ${kmPrices(z) || 0}${z.included_km >= 0.1 ? `, ${tr('включено', 'kiritilgan')} ${String(z.included_km).replace('.', ',')} ${tr('км', 'km')}` : ''}`;
+/** Предупреждение у тарифа, перенесённого из Такси Мастер: чего свой таксометр не считает и что расчёт не сверен. */
+function tmWarn(p) {
+  if (!p.tm_unverified && !p.tm_not_counted) return '';
+  const nc = p.tm_not_counted || [];
+  return `<div style="border:2px solid ${nc.length ? 'var(--redd)' : '#E0A800'};border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.55">
+    ${nc.length ? `<b style="color:var(--redd)">${tr('В Такси Мастер у этого тарифа есть то, чего свой таксометр пока не считает:', 'Taksi Masterda bu tarifda o‘z taksometrimiz hali hisoblamaydigan narsalar bor:')}</b><br>${nc.map((x) => '• ' + esc(x)).join('<br>')}<br>` : ''}
+    ${tr('Числа перенесены из Такси Мастер как есть. Расчёт по этому тарифу с чеками Такси Мастер не сверялся: поездок по нему в декабре не было. Перед запуском сделайте одну контрольную поездку с TMDriver и Tarvuz Pro.', 'Raqamlar Taksi Masterdan o‘zgarishsiz ko‘chirildi. Bu tarif bo‘yicha hisob Taksi Master cheklari bilan solishtirilmagan: dekabrda u bo‘yicha safar bo‘lmagan. Ishga tushirishdan oldin TMDriver va Tarvuz Pro bilan bitta nazorat safarini qiling.')}
+    ${(p.tm_notes || []).length ? `<div class="mute" style="margin-top:6px">${p.tm_notes.map((x) => esc(x)).join('<br>')}</div>` : ''}</div>`;
+}
 function tariffBox(t) {
   const p = t.params, ro = admin ? '' : 'disabled', st = (z, i, k) => (z.steps?.[i]?.[k] ?? '');
   const inp = (path, v) => `<input class="n" data-t="${t.id}" data-p="${path}" value="${v ?? ''}" inputmode="decimal" ${ro}>`;
   const two = (label, path) => `<tr><th>${label}</th><td>${inp('city.' + path, p.city[path])}</td><td>${inp('country.' + path, p.country[path])}</td></tr>`;
   const cell = (z, i) => `<div style="display:flex;gap:6px;align-items:center">${inp(`${z}.steps.${i}.price`, st(p[z], i, 'price'))}<span class="mute">${tr('до', 'gacha')}</span>${inp(`${z}.steps.${i}.up_to_km`, st(p[z], i, 'up_to_km'))}<span class="mute">${tr('км', 'km')}</span></div>`;
-  const step = (i, label) => `<tr><th>${label}</th><td>${cell('city', i)}</td><td>${cell('country', i)}</td></tr>`;
+  const step = (i) => `<tr><th>${tr('Цена км, ступень', 'Km narxi, bosqich')} ${i + 1}</th><td>${cell('city', i)}</td><td>${cell('country', i)}</td></tr>`;
+  // ступеней столько, сколько задано в тарифе (не меньше двух, не больше пяти, как в Такси Мастер)
+  const rows = Math.min(5, Math.max(2, stepRows[t.id] || 0, (p.city.steps || []).length, (p.country.steps || []).length));
+  stepRows[t.id] = rows;
   const ns = (p.time_surcharges || [])[0];
   const lf = (label, path, v) => `<label class="f">${label}${inp(path, v)}</label>`;
-  return `<div class="box" style="display:flex;flex-direction:column;gap:14px;max-width:900px"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div style="font-size:16px;font-weight:700">${tr('Тариф', 'Tarif')} «${esc(p.name || t.name)}»</div>${admin ? `<button class="btn" id="ts-${t.id}">${tr('Сохранить', 'Saqlash')}</button>` : `<span class="mute">${tr('менять тариф может администратор', 'tarifni administrator o‘zgartiradi')}</span>`}</div>
+  const chk = (label, path, on) => `<label class="chip"><input type="checkbox" data-tb="${t.id}" data-p="${path}" ${on ? 'checked' : ''} ${ro}> ${label}</label>`;
+  return `<div style="display:flex;flex-direction:column;gap:14px;padding:0 16px 16px"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div style="font-size:16px;font-weight:700">${tr('Тариф', 'Tarif')} «${esc(p.name || t.name)}»</div>${admin ? `<button class="btn" id="ts-${t.id}">${tr('Сохранить', 'Saqlash')}</button>` : `<span class="mute">${tr('менять тариф может администратор', 'tarifni administrator o‘zgartiradi')}</span>`}</div>
+    ${tmWarn(p)}
     <div style="overflow-x:auto"><table class="t" style="min-width:520px"><thead><tr><th style="width:34%">${tr('Параметр', 'Ko‘rsatkich')}</th><th style="width:33%">${tr('По городу', 'Shahar ichida')}</th><th style="width:33%">${tr('За городом', 'Shahar tashqarisida')}</th></tr></thead><tbody>
-    ${two(tr('Минимальная стоимость', 'Eng kam narx'), 'min_cost')}${two(tr('Посадка', 'O‘tirish'), 'boarding')}${step(0, tr('Цена км, первая ступень', 'Km narxi, 1-bosqich'))}${step(1, tr('Цена км, вторая ступень', 'Km narxi, 2-bosqich'))}${two(tr('Цена км далее', 'Keyingi km narxi'), 'price_after')}</tbody></table></div>
-    <div class="gridf">${lf(tr('Бесплатное ожидание, мин', 'Bepul kutish, daq'), 'free_wait_min', p.free_wait_min)}${lf(tr('Минута ожидания, сум', 'Kutish daqiqasi, so‘m'), 'wait_price_min', p.wait_price_min)}${lf(tr('Минута остановки, сум', 'To‘xtash daqiqasi, so‘m'), 'stop_price_min', p.stop_price_min)}${lf(tr('Округление вверх до, сум', 'Yuqoriga yaxlitlash, so‘m'), 'round_to', p.round_to)}
+    ${two(tr('Минимальная стоимость', 'Eng kam narx'), 'min_cost')}${two(tr('Посадка', 'O‘tirish'), 'boarding')}${two(tr('Км включено в посадку', 'O‘tirishga kiritilgan km'), 'included_km')}${Array.from({ length: rows }, (_, i) => step(i)).join('')}${two(tr('Цена км далее', 'Keyingi km narxi'), 'price_after')}</tbody></table></div>
+    ${admin && rows < 5 ? `<div><button class="btn line sm" id="tstep-${t.id}">${tr('+ ещё ступень цены км', '+ yana km narxi bosqichi')}</button></div>` : ''}
+    <div class="gridf">${lf(tr('Бесплатное ожидание, мин', 'Bepul kutish, daq'), 'free_wait_min', p.free_wait_min)}${lf(tr('Минута ожидания, сум', 'Kutish daqiqasi, so‘m'), 'wait_price_min', p.wait_price_min)}${lf(tr('Минута остановки, сум', 'To‘xtash daqiqasi, so‘m'), 'stop_price_min', p.stop_price_min)}${lf(tr('Минута простоя, сум', 'Turish daqiqasi, so‘m'), 'idle_price_min', p.idle_price_min ?? 0)}${lf(tr('Округление до, сум', 'Yaxlitlash, so‘m'), 'round_to', p.round_to)}
     ${ns ? lf(`${esc(ns.name)} ${esc(ns.from)}–${esc(ns.to)}, ${tr('сум', 'so‘m')}`, 'time_surcharges.0.amount', ns.amount) : ''}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${chk(tr('Округлять вверх (иначе до ближайшего)', 'Yuqoriga yaxlitlash (aks holda eng yaqiniga)'), 'round_up', p.round_up !== false)}${chk(tr('Ожидание входит в минимальную стоимость', 'Kutish eng kam narxga kiradi'), 'wait_in_minimum', p.wait_in_minimum !== false)}</div>
     <div class="sec">${tr('Черта города', 'Shahar chegarasi')}</div>
     <div class="mute" style="line-height:1.5">${tr('Нажимайте на карте по кругу вдоль границы города. Внутри границы действуют городские цены, снаружи загородные. Без границы вся поездка считается по городу. Граница сохраняется вместе с тарифом.', 'Xaritada shahar chegarasi bo‘ylab aylanib bosing. Chegara ichida shahar narxlari, tashqarisida shahar tashqarisi narxlari amal qiladi. Chegarasiz butun safar shahar ichida hisoblanadi. Chegara tarif bilan birga saqlanadi.')}</div>
     <div id="tb-map-${t.id}" class="map" style="height:400px"></div>
@@ -234,15 +246,47 @@ function tariffRead(t) {
     let o = p; for (let k = 0; k < path.length - 1; k++) { const key = path[k], next = /^\d+$/.test(path[k + 1]) ? [] : {}; if (o[key] == null) o[key] = next; o = o[key]; }
     if (raw === '') delete o[path[path.length - 1]]; else o[path[path.length - 1]] = Number(raw);
   });
+  document.querySelectorAll(`input[data-tb="${t.id}"]`).forEach((i) => { p[i.dataset.p] = i.checked; });
   for (const z of [p.city, p.country]) z.steps = (z.steps || []).filter((s) => s && s.price != null && s.up_to_km != null).sort((a, b) => a.up_to_km - b.up_to_km);
   if (polys[t.id]) p.city_polygon = polys[t.id].length >= 3 ? polys[t.id] : [];
   return p;
 }
 function tariffBind(t) {
-  const check = async () => { const r = await api('tariffs-check', 'POST', { params: tariffRead(t), km: Number($('tk-' + t.id).value.replace(',', '.')), waitMin: Number($('tw-' + t.id).value) }).catch(() => null); if ($('tr-' + t.id)) $('tr-' + t.id).textContent = r ? [[tr('посадка', 'o‘tirish'), r.boarding], [tr('расстояние', 'masofa'), r.distance], [tr('ожидание', 'kutish'), r.waiting]].filter((x) => x[1]).map((x) => `${x[0]} ${num(x[1])}`).join(' + ') + ` = ${sum(r.total)}${r.minimumApplied ? tr(' (минимальная стоимость)', ' (eng kam narx)') : ''}` : tr('проверьте числа', 'raqamlarni tekshiring'); };
+  const check = async () => { if (!$('tk-' + t.id)) return; const r = await api('tariffs-check', 'POST', { params: tariffRead(t), km: Number($('tk-' + t.id).value.replace(',', '.')), waitMin: Number($('tw-' + t.id).value) }).catch(() => null); if ($('tr-' + t.id)) $('tr-' + t.id).textContent = r ? [[tr('посадка', 'o‘tirish'), r.boarding], [tr('расстояние', 'masofa'), r.distance], [tr('ожидание', 'kutish'), r.waiting]].filter((x) => x[1]).map((x) => `${x[0]} ${num(x[1])}`).join(' + ') + ` = ${sum(r.total)}${r.minimumApplied ? tr(' (минимальная стоимость)', ' (eng kam narx)') : ''}` : tr('проверьте числа', 'raqamlarni tekshiring'); };
   let h; const later = () => { clearTimeout(h); h = setTimeout(check, 350); };
-  document.querySelectorAll(`input[data-t="${t.id}"], #tk-${t.id}, #tw-${t.id}`).forEach((i) => i.addEventListener('input', later)); check();
-  if (admin) $('ts-' + t.id).addEventListener('click', async () => { if (!confirm(tr('Сохранить тариф? Новые заказы сразу будут считаться по этим числам.', 'Tarif saqlansinmi? Yangi buyurtmalar darhol shu raqamlar bilan hisoblanadi.'))) return; if (await act(() => api('tariffs/' + t.id, 'POST', { params: tariffRead(t) }), tr('Тариф сохранён', 'Tarif saqlandi'))) section('tar'); });
+  document.querySelectorAll(`input[data-t="${t.id}"], input[data-tb="${t.id}"], #tk-${t.id}, #tw-${t.id}`).forEach((i) => i.addEventListener('input', later)); check();
+  if (admin) $('ts-' + t.id).addEventListener('click', async () => { if (!confirm(tr('Сохранить тариф? Новые заказы сразу будут считаться по этим числам.', 'Tarif saqlansinmi? Yangi buyurtmalar darhol shu raqamlar bilan hisoblanadi.'))) return; if (await act(() => api('tariffs/' + t.id, 'POST', { params: tariffRead(t) }), tr('Тариф сохранён', 'Tarif saqlandi'))) secTar($('admain'), t.id); });
+  // ещё одна строка ступеней: введённое не теряется, карточка рисуется заново с лишней строкой
+  $('tstep-' + t.id)?.addEventListener('click', () => { t.params = tariffRead(t); stepRows[t.id] = (stepRows[t.id] || 2) + 1; $('tcard-' + t.id).innerHTML = tariffBox(t); tariffBind(t); boundaryInit(t); });
+}
+
+/** Раздел «Тарифы»: список тарифов службы (карточка раскрывается по нажатию), новый тариф, заготовки из Такси Мастер. */
+async function secTar(m, openId) {
+  const [list, tpl, groups] = await Promise.all([api('tariffs-full?serviceId=' + sid).catch(() => []), api('tariff-templates?serviceId=' + sid).catch(() => []), api('groups-full?serviceId=' + sid).catch(() => [])]);
+  if (cur !== 'tar') return;
+  const used = (t) => groups.filter((g) => g.tariffId === t.id).map((g) => g.name);
+  const bounded = list.filter((t) => (t.params.city_polygon || []).length >= 3);
+  m.innerHTML = head(tr('Тарифы и черта города', 'Tariflar va shahar chegarasi')) +
+    (admin ? `<div class="box" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;max-width:900px"><label class="f" style="flex:1 1 200px">${tr('Новый тариф: название', 'Yangi tarif: nomi')}<input id="tn-name" placeholder="${tr('Комфорт', 'Komfort')}"></label><label class="f" style="flex:1 1 200px">${tr('Скопировать числа из', 'Raqamlarni nusxalash')}<select id="tn-from">${list.map((t) => `<option value="${t.id}">${esc(t.params.name || t.name)}</option>`).join('')}</select></label><button class="btn" id="tn-go">${tr('Создать тариф', 'Tarif yaratish')}</button></div>` : '') +
+    (tpl.length ? `<div class="box" style="max-width:900px;display:flex;flex-direction:column;gap:10px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div class="h">${tr('Заготовки из Такси Мастер', 'Taksi Masterdan tayyor tariflar')}: ${tpl.length}</div><div class="mute">${tr('Тарифы других классов и районов с теми же числами, что в Такси Мастер. Добавляйте тот, который запускаете.', 'Boshqa sinf va tumanlar tariflari, raqamlari Taksi Masterdagidek. Ishga tushirayotganingizni qo‘shing.')}</div></div><button class="btn line sm" id="tpl-show">${tr('Показать', 'Ko‘rsatish')}</button></div><div id="tpl-body" style="display:none"></div></div>` : '') +
+    list.map((t) => { const u = used(t), nc = (t.params.tm_not_counted || []).length; return `<div class="box" style="max-width:900px;padding:0;overflow:hidden"><div data-tar="${t.id}" style="display:flex;gap:12px;align-items:center;cursor:pointer;padding:14px 16px"><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:700">${esc(t.params.name || t.name)}${nc ? ` <span class="pill bad">${tr('считается не всё', 'hammasi hisoblanmaydi')}</span>` : t.params.tm_unverified ? ` <span class="pill warn">${tr('не сверен', 'solishtirilmagan')}</span>` : ''}</div><div class="mute" style="font-size:13px">${tr('город', 'shahar')}: ${zoneLine(t.params.city)} · ${tr('за городом', 'tashqarida')}: ${zoneLine(t.params.country)}</div><div class="mute" style="font-size:13px">${u.length ? tr('Группы', 'Guruhlar') + ': ' + esc(u.join(', ')) : tr('Ни одна группа по нему не работает', 'Hech bir guruh bu tarifda ishlamaydi')}${(t.params.city_polygon || []).length >= 3 ? '' : ' · ' + tr('черта города не задана', 'shahar chegarasi belgilanmagan')}</div></div><span class="btn line sm">${tr('Открыть', 'Ochish')}</span></div><div id="tcard-${t.id}"></div></div>`; }).join('');
+  const toggle = (t) => { const el = $('tcard-' + t.id); if (el.innerHTML) { el.innerHTML = ''; return; } el.innerHTML = tariffBox(t); tariffBind(t); boundaryInit(t); };
+  document.querySelectorAll('[data-tar]').forEach((r) => r.addEventListener('click', () => toggle(list.find((t) => t.id === Number(r.dataset.tar)))));
+  // один-два тарифа раскрыты сразу; после сохранения или добавления раскрыт тот, с которым работали
+  for (const t of list) if (openId ? t.id === openId : list.length <= 2) toggle(t);
+  if (openId) $('tcard-' + openId)?.parentElement.scrollIntoView({ behavior: 'smooth' });
+  $('tn-go')?.addEventListener('click', async () => { const r = await act(() => api('tariffs-new', 'POST', { serviceId: sid, name: $('tn-name').value, copyFrom: Number($('tn-from').value) }), tr('Тариф создан. Привяжите его к группе в разделе «Группы и правила».', 'Tarif yaratildi. Uni «Guruhlar va qoidalar» bo‘limida guruhga biriktiring.')); if (r) secTar(m, r.id); });
+  $('tpl-show')?.addEventListener('click', () => {
+    const body = $('tpl-body'); if (body.style.display !== 'none') { body.style.display = 'none'; $('tpl-show').textContent = tr('Показать', 'Ko‘rsatish'); return; }
+    $('tpl-show').textContent = tr('Скрыть', 'Yashirish'); body.style.display = '';
+    body.innerHTML = (admin ? `<label class="f" style="max-width:420px">${tr('Черта города для добавляемого тарифа', 'Qo‘shilayotgan tarif uchun shahar chegarasi')}<select id="tpl-bound"><option value="">${tr('— выберите —', '— tanlang —')}</option><option value="0">${tr('без черты: вся поездка по городу', 'chegarasiz: butun safar shahar ichida')}</option>${bounded.map((t) => `<option value="${t.id}">${tr('как у тарифа', 'shu tarifdagidek')} «${esc(t.params.name || t.name)}»</option>`).join('')}</select><span>${tr('Тарифу другого района дайте его собственную черту позже, на карте в карточке тарифа.', 'Boshqa tuman tarifiga o‘z chegarasini keyinroq, tarif kartochkasidagi xaritada bering.')}</span></label>` : '') +
+      `<div style="overflow-x:auto"><table class="t" style="min-width:820px"><thead><tr><th>${tr('Тариф', 'Tarif')}</th><th>${tr('По городу', 'Shahar ichida')}</th><th>${tr('За городом', 'Shahar tashqarisida')}</th><th>${tr('Ожидание, остановка', 'Kutish, to‘xtash')}</th><th>${tr('Округление', 'Yaxlitlash')}</th><th>${tr('Чего свой таксометр не считает', 'O‘z taksometrimiz nimani hisoblamaydi')}</th><th></th></tr></thead><tbody>${tpl.map((x) => { const p = x.params; return `<tr><th>${esc(x.name)}</th><td>${zoneLine(p.city)}</td><td>${zoneLine(p.country)}</td><td>${p.free_wait_min} ${tr('мин бесплатно', 'daq bepul')}, ${num(p.wait_price_min) || 0}/${tr('мин', 'daq')}${p.wait_in_minimum ? '' : ', ' + tr('сверх минималки', 'eng kam narxdan tashqari')}; ${tr('остановка', 'to‘xtash')} ${num(p.stop_price_min) || 0}</td><td>${p.round_to}${p.round_up ? ' ↑' : ''}</td><td>${x.notCounted.length ? `<span style="color:var(--redd)">${x.notCounted.map((n) => esc(n)).join('; ')}</span>` : `<span class="mute">${tr('всё считается', 'hammasi hisoblanadi')}</span>`}</td><td class="r">${x.added ? `<span class="pill go">${tr('добавлен', 'qo‘shilgan')}</span>` : admin ? `<button class="btn sm" data-tpl="${esc(x.code)}">${tr('Добавить', 'Qo‘shish')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+    document.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', async () => {
+      const v = $('tpl-bound').value; if (v === '') return toast(tr('Сначала выберите, какую черту города дать тарифу', 'Avval tarifga qaysi shahar chegarasini berishni tanlang'), true);
+      const r = await act(() => api('tariffs-new', 'POST', { serviceId: sid, template: b.dataset.tpl, boundaryFrom: Number(v) || undefined }), tr('Тариф добавлен. Проверьте числа и привяжите его к группе в «Группы и правила».', 'Tarif qo‘shildi. Raqamlarni tekshiring va «Guruhlar va qoidalar»da guruhga biriktiring.'));
+      if (r) secTar(m, r.id);
+    }));
+  });
 }
 
 /** Черта города на карте: каждое нажатие добавляет точку границы. */
@@ -287,10 +331,14 @@ async function secGrp(m) {
     const v = g || { name: '', tariffId: tariffs[0]?.id, percent: 10, fixed: 0, dispatch: groups[0]?.dispatch || {} };
     $('g-form').innerHTML = `<div class="box" style="display:flex;flex-direction:column;gap:10px;border:2px solid var(--g)"><div class="h">${g ? tr('Группа', 'Guruh') + ': ' + esc(g.name) : tr('Новая группа', 'Yangi guruh')}</div>
       <div class="gridf">${f(tr('Название', 'Nomi'), 'g-name', v.name)}<label class="f">${tr('Тариф', 'Tarif')}<select id="g-tariff">${tariffs.map((t) => `<option value="${t.id}" ${t.id === v.tariffId ? 'selected' : ''}>${esc(t.params.name || t.name)}</option>`).join('')}</select></label>${f(tr('Комиссия службы, % с заказа', 'Xizmat komissiyasi, buyurtmadan %'), 'g-pct', v.percent, 'inputmode="decimal"')}${f(tr('Плюс сумма с заказа, сум', 'Qo‘shimcha summa, so‘m'), 'g-fix', v.fixed, 'inputmode="numeric"')}</div>
+      <div id="g-warn" style="color:var(--redd);font-size:13px;line-height:1.5"></div>
       <div class="sec">${tr('Правила раздачи заказов', 'Buyurtma tarqatish qoidalari')}</div>
       <div class="gridf">${RULES().map(([k, label, hint]) => `<label class="f">${label}<input id="g-${k}" value="${v.dispatch[k] ?? ''}" inputmode="numeric">${hint ? `<span>${hint}</span>` : ''}</label>`).join('')}</div>
       <div style="display:flex;gap:8px"><button class="btn" id="g-save">${tr('Сохранить', 'Saqlash')}</button><button class="btn line" id="g-x">${tr('Закрыть', 'Yopish')}</button></div></div>`;
     $('g-form').scrollIntoView({ behavior: 'smooth' });
+    // тариф, перенесённый из Такси Мастер, может считаться не полностью: об этом сказано прямо у выбора тарифа
+    const warn = () => { const t = tariffs.find((x) => x.id === Number($('g-tariff').value)), nc = t?.params.tm_not_counted || []; $('g-warn').textContent = nc.length ? `${tr('По этому тарифу свой таксометр пока считает не всё', 'Bu tarif bo‘yicha o‘z taksometrimiz hali hammasini hisoblamaydi')}: ${nc.join('; ')}.` : ''; };
+    $('g-tariff').addEventListener('change', warn); warn();
     $('g-x').addEventListener('click', () => ($('g-form').innerHTML = ''));
     $('g-save').addEventListener('click', async () => {
       const dispatch = Object.fromEntries(RULES().map(([k]) => [k, $('g-' + k).value.trim().replace(/\s/g, '')]).filter(([, x]) => x !== ''));

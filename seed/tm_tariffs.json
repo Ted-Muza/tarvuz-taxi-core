@@ -1,0 +1,951 @@
+[
+ {
+  "code": "komfort-day",
+  "name": "Комфорт день",
+  "params": {
+   "name": "Комфорт день",
+   "city": {
+    "min_cost": 7000,
+    "boarding": 7000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3100
+   },
+   "country": {
+    "min_cost": 8000,
+    "boarding": 8000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3500
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 700,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 200 сум",
+   "цена минуты поездки за городом: 600 сум (первые 3 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "biznes-day",
+  "name": "Бизнес день",
+  "params": {
+   "name": "Бизнес день",
+   "city": {
+    "min_cost": 11000,
+    "boarding": 10000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2200
+   },
+   "country": {
+    "min_cost": 15000,
+    "boarding": 10000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2500
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 700,
+   "wait_in_minimum": false,
+   "stop_price_min": 800,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 150 сум",
+   "цена минуты поездки за городом: 150 сум (первые 3 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "fast-food",
+  "name": "FAST FOOD",
+  "params": {
+   "name": "FAST FOOD",
+   "city": {
+    "min_cost": 5000,
+    "boarding": 5000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 1900
+   },
+   "country": {
+    "min_cost": 8000,
+    "boarding": 8000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2100
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 10,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 150 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "tex-day",
+  "name": "Тех.помощь день",
+  "params": {
+   "name": "Тех.помощь день",
+   "city": {
+    "min_cost": 15000,
+    "boarding": 15000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 1500
+   },
+   "country": {
+    "min_cost": 15000,
+    "boarding": 15000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2300
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 400,
+   "wait_in_minimum": false,
+   "stop_price_min": 500,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 100 сум",
+   "цена минуты поездки за городом: 100 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "labo-day",
+  "name": "LABO день",
+  "params": {
+   "name": "LABO день",
+   "city": {
+    "min_cost": 50000,
+    "boarding": 50000,
+    "included_km": 3,
+    "steps": [],
+    "price_after": 3000
+   },
+   "country": {
+    "min_cost": 20000,
+    "boarding": 20000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3000
+   },
+   "free_wait_min": 10,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 500,
+   "round_up": true,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 1500 сум"
+  ],
+  "notes": [
+   "в Такси Мастер включена отметка «применять минимальную стоимость» из дополнительных параметров минималки",
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "yuk-day",
+  "name": "Юк ташиш день",
+  "params": {
+   "name": "Юк ташиш день",
+   "city": {
+    "min_cost": 50000,
+    "boarding": 49000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3000
+   },
+   "country": {
+    "min_cost": 50000,
+    "boarding": 49000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3500
+   },
+   "free_wait_min": 5,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 2000 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "peregon-day",
+  "name": "Перегон день",
+  "params": {
+   "name": "Перегон день",
+   "city": {
+    "min_cost": 15000,
+    "boarding": 15000,
+    "included_km": 1,
+    "steps": [],
+    "price_after": 2200
+   },
+   "country": {
+    "min_cost": 20000,
+    "boarding": 20000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2500
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 500,
+   "wait_in_minimum": false,
+   "stop_price_min": 800,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки за городом: 150 сум (первые 3 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "soliha-day",
+  "name": "Soliha tarifi день",
+  "params": {
+   "name": "Soliha tarifi день",
+   "city": {
+    "min_cost": 5000,
+    "boarding": 5000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 1600
+   },
+   "country": {
+    "min_cost": 10000,
+    "boarding": 10000,
+    "included_km": 3,
+    "steps": [],
+    "price_after": 2100
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 10,
+   "round_up": true,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 100 сум",
+   "цена минуты поездки за городом: 100 сум",
+   "км до адреса подачи за городом: 1500 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "labo-night",
+  "name": "LABO ночь",
+  "params": {
+   "name": "LABO ночь",
+   "city": {
+    "min_cost": 20000,
+    "boarding": 20000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3000
+   },
+   "country": {
+    "min_cost": 25000,
+    "boarding": 25000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 3500
+   },
+   "free_wait_min": 5,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 1800 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "soliha-night",
+  "name": "Soliha ночь",
+  "params": {
+   "name": "Soliha ночь",
+   "city": {
+    "min_cost": 10000,
+    "boarding": 10000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2000
+   },
+   "country": {
+    "min_cost": 15000,
+    "boarding": 15000,
+    "included_km": 3,
+    "steps": [],
+    "price_after": 2500
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 500,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 100 сум",
+   "км до адреса подачи за городом: 1500 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "biznes-night",
+  "name": "Бизнес ночь",
+  "params": {
+   "name": "Бизнес ночь",
+   "city": {
+    "min_cost": 15000,
+    "boarding": 15000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2500
+   },
+   "country": {
+    "min_cost": 18000,
+    "boarding": 18000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2500
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 700,
+   "wait_in_minimum": false,
+   "stop_price_min": 800,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 150 сум",
+   "цена минуты поездки за городом: 200 сум (первые 3 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "komfort-night",
+  "name": "Комфорт ночь",
+  "params": {
+   "name": "Комфорт ночь",
+   "city": {
+    "min_cost": 8000,
+    "boarding": 8000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2000
+   },
+   "country": {
+    "min_cost": 10000,
+    "boarding": 10000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2200
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 700,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 120 сум",
+   "цена минуты поездки за городом: 150 сум (первые 3 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "peregon-night",
+  "name": "Перегон ночь",
+  "params": {
+   "name": "Перегон ночь",
+   "city": {
+    "min_cost": 20000,
+    "boarding": 20000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2400
+   },
+   "country": {
+    "min_cost": 25000,
+    "boarding": 25000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2500
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 500,
+   "wait_in_minimum": false,
+   "stop_price_min": 800,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 1,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки по городу: 150 сум",
+   "цена минуты поездки за городом: 150 сум (первые 3 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "boka-curb",
+  "name": "Бука БАРДЮР",
+  "params": {
+   "name": "Бука БАРДЮР",
+   "city": {
+    "min_cost": 0,
+    "boarding": 0,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2000
+   },
+   "country": {
+    "min_cost": 0,
+    "boarding": 0,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2300
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": true,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": [
+   "в Такси Мастер это бордюрный тариф группы BO`KA; у нас заказ с бордюра считается по тарифу водителя, а продолжение закрытой по ошибке поездки идёт без посадки"
+  ]
+ },
+ {
+  "code": "shahar-tashqarisi",
+  "name": "shahar tashqarisi",
+  "params": {
+   "name": "shahar tashqarisi",
+   "city": {
+    "min_cost": 5000,
+    "boarding": 5000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 1500
+   },
+   "country": {
+    "min_cost": 20000,
+    "boarding": 20000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2200
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 500,
+   "wait_in_minimum": true,
+   "stop_price_min": 500,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 10,
+   "round_up": true,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки за городом: 100 сум",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": [
+   "в Такси Мастер тип тарифа «Повышенный», включён расчёт километража для таксофона",
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "skuter",
+  "name": "SKUTER",
+  "params": {
+   "name": "SKUTER",
+   "city": {
+    "min_cost": 5000,
+    "boarding": 5000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 0
+   },
+   "country": {
+    "min_cost": 8000,
+    "boarding": 8000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2100
+   },
+   "free_wait_min": 3,
+   "wait_price_min": 600,
+   "wait_in_minimum": false,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 150 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 0 мин (у нас одно значение для всех заказов)",
+   "название для водителя в Такси Мастер: «DOSTAVKA»"
+  ]
+ },
+ {
+  "code": "piskent-day",
+  "name": "PISKENT KUNDUZGI",
+  "params": {
+   "name": "PISKENT KUNDUZGI",
+   "city": {
+    "min_cost": 3900,
+    "boarding": 3900,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2000
+   },
+   "country": {
+    "min_cost": 8000,
+    "boarding": 8000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2200
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 500,
+   "wait_in_minimum": true,
+   "stop_price_min": 500,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 10,
+   "round_up": true,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "цена минуты поездки за городом: 100 сум (первые 2 мин входят в посадку)",
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 3 мин (у нас одно значение для всех заказов)",
+   "название для водителя в Такси Мастер: «Старт»"
+  ]
+ },
+ {
+  "code": "oqqorgon",
+  "name": "OQQORGON",
+  "params": {
+   "name": "OQQORGON",
+   "city": {
+    "min_cost": 3900,
+    "boarding": 3900,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2200
+   },
+   "country": {
+    "min_cost": 6000,
+    "boarding": 6000,
+    "included_km": 0,
+    "steps": [],
+    "price_after": 2300
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 10,
+   "round_up": true,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "км до адреса подачи за городом: 500 сум"
+  ],
+  "notes": []
+ },
+ {
+  "code": "tun-boka",
+  "name": "TUN/Бўка",
+  "params": {
+   "name": "TUN/Бўка",
+   "city": {
+    "min_cost": 5900,
+    "boarding": 5900,
+    "included_km": 0.001,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 2500
+     },
+     {
+      "up_to_km": 2,
+      "price": 2300
+     },
+     {
+      "up_to_km": 3,
+      "price": 2000
+     },
+     {
+      "up_to_km": 4,
+      "price": 1900
+     }
+    ],
+    "price_after": 2000
+   },
+   "country": {
+    "min_cost": 3950,
+    "boarding": 3950,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 2800
+     }
+    ],
+    "price_after": 2500
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [],
+  "notes": [
+   "ночной тариф группы BO`KA: в Такси Мастер он не включался из-за условия смены тарифов; у нас ночь задаётся надбавкой в тарифе «Бўка»"
+  ]
+ },
+ {
+  "code": "nurafshon",
+  "name": "Nurafshon",
+  "params": {
+   "name": "Nurafshon",
+   "city": {
+    "min_cost": 2900,
+    "boarding": 2900,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 3000
+     }
+    ],
+    "price_after": 2500
+   },
+   "country": {
+    "min_cost": 3950,
+    "boarding": 3950,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 3000
+     },
+     {
+      "up_to_km": 2,
+      "price": 2800
+     }
+    ],
+    "price_after": 2500
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 500,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [
+   "простой 500 сум/мин в Такси Мастер идёт после 50 с стояния, у нас с первой секунды"
+  ],
+  "notes": []
+ },
+ {
+  "code": "dokon",
+  "name": "do`kon",
+  "params": {
+   "name": "do`kon",
+   "city": {
+    "min_cost": 5000,
+    "boarding": 5000,
+    "included_km": 3,
+    "steps": [
+     {
+      "up_to_km": 3,
+      "price": 2000
+     },
+     {
+      "up_to_km": 4,
+      "price": 1900
+     }
+    ],
+    "price_after": 2400
+   },
+   "country": {
+    "min_cost": 3950,
+    "boarding": 3950,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 2800
+     }
+    ],
+    "price_after": 2500
+   },
+   "free_wait_min": 5,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 2 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "tun-dokon",
+  "name": "TUN/do`kon",
+  "params": {
+   "name": "TUN/do`kon",
+   "city": {
+    "min_cost": 7000,
+    "boarding": 7000,
+    "included_km": 3,
+    "steps": [
+     {
+      "up_to_km": 3,
+      "price": 2000
+     },
+     {
+      "up_to_km": 4,
+      "price": 1900
+     }
+    ],
+    "price_after": 2400
+   },
+   "country": {
+    "min_cost": 3950,
+    "boarding": 3950,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 2800
+     }
+    ],
+    "price_after": 2500
+   },
+   "free_wait_min": 5,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [],
+  "notes": [
+   "бесплатное ожидание для предварительных заказов в Такси Мастер: 2 мин (у нас одно значение для всех заказов)"
+  ]
+ },
+ {
+  "code": "oqqorgon-2",
+  "name": "2OQQORGON2",
+  "params": {
+   "name": "2OQQORGON2",
+   "city": {
+    "min_cost": 2900,
+    "boarding": 2900,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 3000
+     },
+     {
+      "up_to_km": 2,
+      "price": 2500
+     }
+    ],
+    "price_after": 1900
+   },
+   "country": {
+    "min_cost": 3950,
+    "boarding": 3950,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 2,
+      "price": 3000
+     }
+    ],
+    "price_after": 2500
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 50,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [],
+  "notes": []
+ },
+ {
+  "code": "oqqorgon-new",
+  "name": "oqqo`rg`on",
+  "params": {
+   "name": "oqqo`rg`on",
+   "city": {
+    "min_cost": 2900,
+    "boarding": 2900,
+    "included_km": 0.001,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 3000
+     },
+     {
+      "up_to_km": 3,
+      "price": 2200
+     }
+    ],
+    "price_after": 1900
+   },
+   "country": {
+    "min_cost": 3950,
+    "boarding": 3950,
+    "included_km": 0.01,
+    "steps": [
+     {
+      "up_to_km": 1,
+      "price": 2800
+     },
+     {
+      "up_to_km": 5,
+      "price": 2500
+     }
+    ],
+    "price_after": 2400
+   },
+   "free_wait_min": 2,
+   "wait_price_min": 600,
+   "wait_in_minimum": true,
+   "stop_price_min": 600,
+   "idle_price_min": 0,
+   "idle_speed_kmh": 5,
+   "round_to": 100,
+   "round_up": false,
+   "currency": "сум"
+  },
+  "not_counted": [],
+  "notes": []
+ }
+]

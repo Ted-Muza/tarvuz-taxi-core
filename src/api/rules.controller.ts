@@ -6,6 +6,11 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../taxi/audit.service';
 import { DISPATCH_DEFAULTS } from '../taxi/orders.service';
 import { RoutingService } from '../taxi/routing.service';
+import tmTariffs from '../../seed/tm_tariffs.json';
+
+/** Заготовки тарифов, снятые из Такси Мастер 26.12.2026: числа те же, что там; notCounted — чего свой таксометр пока не считает. */
+interface TariffTemplate { code: string; name: string; params: Record<string, unknown>; not_counted: string[]; notes: string[] }
+const TEMPLATES = tmTariffs as TariffTemplate[];
 
 const LIMITS: Record<keyof typeof DISPATCH_DEFAULTS, [number, number]> = {
   radius_m: [50, 20000], offer_timeout_s: [5, 120], max_offers: [1, 20], min_balance: [-10_000_000, 10_000_000],
@@ -85,11 +90,41 @@ export class RulesController {
     }
   }
 
-  /** Новый тариф копией существующего: только администратор. Числа потом правятся в разделе «Тарифы». */
+  /** Заготовки тарифов из Такси Мастер и отметка, какие из них уже добавлены в службу. */
+  @Roles('operator', 'partner')
+  @Get('tariff-templates')
+  async templates(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
+    const have = new Set((await this.db.query('SELECT code FROM tariffs WHERE service_id=$1', [this.service(who, serviceId)])).rows.map((r) => r.code as string));
+    return TEMPLATES.map((t) => ({ code: t.code, name: t.name, params: t.params, notCounted: t.not_counted, notes: t.notes, added: have.has(`tm-${t.code}`) }));
+  }
+
+  /**
+   * Новый тариф: копией существующего (name + copyFrom) или из заготовки Такси Мастер (template).
+   * Только администратор. Числа потом правятся в разделе «Тарифы». Черту города можно взять у другого тарифа (boundaryFrom).
+   */
   @Roles()
   @Post('tariffs-new')
-  async newTariff(@Who() who: Principal, @Body() b: { serviceId?: number; name?: string; copyFrom?: number }) {
+  async newTariff(@Who() who: Principal, @Body() b: { serviceId?: number; name?: string; copyFrom?: number; template?: string; boundaryFrom?: number }) {
     const sid = this.service(who, b?.serviceId);
+    if (b?.template) {
+      const tpl = TEMPLATES.find((t) => t.code === String(b.template));
+      if (!tpl) throw new BadRequestException('заготовка не найдена');
+      const params: Record<string, unknown> = { ...tpl.params, tm_unverified: true };
+      if (tpl.not_counted.length) params.tm_not_counted = tpl.not_counted;
+      if (tpl.notes.length) params.tm_notes = tpl.notes;
+      if (b.boundaryFrom) {
+        const from = (await this.db.query('SELECT params FROM tariffs WHERE id=$1 AND service_id=$2', [Number(b.boundaryFrom), sid])).rows[0];
+        if (Array.isArray(from?.params?.city_polygon) && from.params.city_polygon.length >= 3) params.city_polygon = from.params.city_polygon;
+      }
+      try {
+        const id = (await this.db.query('INSERT INTO tariffs (service_id, code, name, params) VALUES ($1,$2,$3,$4) RETURNING id', [sid, `tm-${tpl.code}`, tpl.name, JSON.stringify(params)])).rows[0].id;
+        await this.audit.log(who, 'tariff_create', 'tariff', id, { name: tpl.name, template: tpl.code });
+        return { id };
+      } catch (e) {
+        if ((e as { code?: string })?.code === '23505') throw new BadRequestException('этот тариф уже добавлен');
+        throw e;
+      }
+    }
     const name = String(b?.name ?? '').trim().slice(0, 60);
     if (!name) throw new BadRequestException('не указано название тарифа');
     const src = (await this.db.query('SELECT params FROM tariffs WHERE id=$1 AND service_id=$2', [Number(b?.copyFrom), sid])).rows[0];

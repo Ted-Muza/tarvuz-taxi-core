@@ -144,6 +144,51 @@ describeDb('страница управления в окне браузера',
     expect((w as any).__errors).toEqual([]);
   });
 
+  it('тарифы: заготовка из Такси Мастер добавляется с чертой города, ступени и галочки сохраняются', async () => {
+    await open('tar');
+    // у единственного тарифа карточка раскрыта сразу
+    const boka = (await db.query(`SELECT id FROM tariffs WHERE code='boka'`)).rows[0].id as number;
+    await until(() => $(`ts-${boka}`), 'карточка тарифа «Бўка»');
+    $('tpl-show').click();
+    await until(() => w.document.querySelector('[data-tpl="tun-boka"]'), 'заготовки');
+    expect($('tpl-body').textContent).toContain('цена минуты поездки по городу: 200 сум');
+    // без выбора черты города тариф не добавляется
+    w.document.querySelector('[data-tpl="tun-boka"]').click();
+    await until(() => toastText().includes('Сначала выберите'), 'просьба выбрать черту');
+    $('tpl-bound').value = String(boka);
+    w.document.querySelector('[data-tpl="tun-boka"]').click();
+    await until(() => w.document.querySelectorAll('[data-tar]').length === 2, 'второй тариф в списке');
+    const added = (await db.query(`SELECT id, params FROM tariffs WHERE code='tm-tun-boka'`)).rows[0];
+    expect(added.params).toMatchObject({ name: 'TUN/Бўка', round_up: false, tm_unverified: true, city: { min_cost: 5900, steps: [{ up_to_km: 1, price: 2500 }, { up_to_km: 2, price: 2300 }, { up_to_km: 3, price: 2000 }, { up_to_km: 4, price: 1900 }], price_after: 2000 } });
+    expect(added.params.city_polygon).toHaveLength(48); // черта взята у «Бўка»
+    // карточка нового тарифа раскрыта: видны все четыре ступени и предупреждение, что расчёт не сверен
+    await until(() => $(`ts-${added.id}`), 'карточка нового тарифа');
+    expect($(`tcard-${added.id}`).textContent).toContain('с чеками Такси Мастер не сверялся');
+    const val = (path: string) => (w.document.querySelector(`input[data-t="${added.id}"][data-p="${path}"]`) as any).value;
+    expect([val('city.steps.3.price'), val('city.steps.3.up_to_km'), val('city.included_km')]).toEqual(['1900', '4', '0.001']);
+    // добавляем пятую ступень, меняем цену и галочку округления, сохраняем
+    $(`tstep-${added.id}`).click();
+    await until(() => w.document.querySelector(`input[data-t="${added.id}"][data-p="city.steps.4.price"]`), 'пятая ступень');
+    const set = (path: string, v: string) => { const i = w.document.querySelector(`input[data-t="${added.id}"][data-p="${path}"]`) as any; i.value = v; i.dispatchEvent(new w.Event('input')); };
+    set('city.steps.4.price', '1800');
+    set('city.steps.4.up_to_km', '6');
+    const up = w.document.querySelector(`input[data-tb="${added.id}"][data-p="round_up"]`) as any;
+    expect(up.checked).toBe(false);
+    up.checked = true;
+    $(`ts-${added.id}`).click();
+    await until(() => toastText().includes('Тариф сохранён'), 'сохранение тарифа');
+    const saved = (await db.query('SELECT params FROM tariffs WHERE id=$1', [added.id])).rows[0].params;
+    expect(saved.city.steps).toEqual([{ up_to_km: 1, price: 2500 }, { up_to_km: 2, price: 2300 }, { up_to_km: 3, price: 2000 }, { up_to_km: 4, price: 1900 }, { up_to_km: 6, price: 1800 }]);
+    expect(saved).toMatchObject({ round_up: true, wait_in_minimum: true, tm_unverified: true });
+    expect(saved.city_polygon).toHaveLength(48);
+    // повторно ту же заготовку добавить нельзя: в списке она помечена
+    await until(() => $('tpl-show'), 'раздел перерисован');
+    $('tpl-show').click();
+    await until(() => $('tpl-body').textContent.includes('добавлен'), 'пометка «добавлен»');
+    expect(w.document.querySelector('[data-tpl="tun-boka"]')).toBeNull();
+    expect((w as any).__errors).toEqual([]);
+  });
+
   it('быстрые переходы между разделами: опоздавший ответ не рисуется поверх нового раздела', async () => {
     const click = (s: string) => w.document.querySelector(`#adnav a[data-s="${s}"]`).click();
     // «Водители» ждут ответа службы; пока он идёт, человек уже нажал «Настройки»
