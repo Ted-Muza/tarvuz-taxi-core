@@ -101,6 +101,9 @@ describeDb('вход по ролям и мгновенные сообщения'
     await http.get('/api/v1/orders/active').set('Authorization', 'Bearer garbage').expect(401);
     await http.get('/api/v1/clients/card?phone=900000001').set('x-api-key', 'wrong-key-wrong-key-wrong-key-00').expect(401);
     await http.get('/api/v1/clients/card?phone=900000001').set('x-api-key', process.env.API_KEY!).expect(200);
+    // маршрут для курьера Tarvuz Go: свой вход (сессия курьера), ни пустая, ни водительская сессия такси его не открывают
+    await http.get('/api/v1/go/route?from=40.81,69.2&to=40.82,69.21').expect(401);
+    await http.get('/api/v1/go/route?from=40.81,69.2&to=40.82,69.21').set('Authorization', 'Bearer garbage').expect(401);
   });
 
   it('роли: водитель не создаёт заказы, оператор не ведёт поездку и не видит чужую службу', async () => {

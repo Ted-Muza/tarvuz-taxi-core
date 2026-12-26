@@ -28,6 +28,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?впишите JWT_SECRET в .env}
       API_KEY: ${API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # сервер Tarvuz Go: у него проверяется сессия курьера, который просит маршрут для навигатора (off: курьерам закрыто)
+      TARVUZ_GO_API: ${TARVUZ_GO_API:-https://api.tarvuzgo.uz/api/v1}
       TILES_URL: http://tiles:8080
       OSRM_URL: http://osrm:5000
     volumes:
