@@ -69,6 +69,10 @@ case "$action" in
     # последние завершённые поездки: что записал телефон и как посчитал сервер (только числа, без координат и имён)
     run docker compose exec -T api node trip-check.mjs 8
     ;;
+  route-sample)
+    # образец маршрута со своего сервера маршрутов (геометрия дорог, без личных данных): для проверки навигатора
+    run docker compose exec -T api node route-sample.mjs
+    ;;
   map-status)
     if [ -f mapdata/build.pid ] && kill -0 "$(cat mapdata/build.pid)" 2>/dev/null; then echo "сборка идёт"; else echo "сборка не идёт"; fi
     grep '^===' mapdata/build.log 2>/dev/null | tail -n 8 || true
@@ -102,7 +106,7 @@ case "$action" in
     ;;
   *)
     echo "действие не разрешено: ${action:0:40}" >&2
-    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, geo-import, geo-check, trip-check, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
+    echo "разрешены: status, deploy, logs, logs-caddy, dump, map-build, map-status, geo-import, geo-check, trip-check, route-sample, backup-now, verify-backup, update-os, reboot, revoke-sessions" >&2
     exit 2
     ;;
 esac

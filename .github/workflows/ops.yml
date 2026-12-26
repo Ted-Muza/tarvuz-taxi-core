@@ -8,7 +8,7 @@ on:
         description: Что сделать на сервере
         type: choice
         required: true
-        options: [status, check-https, deploy, logs, logs-caddy, map-build, map-status, geo-import, geo-check, trip-check, backup-now, verify-backup, update-os, reboot, revoke-sessions]
+        options: [status, check-https, deploy, logs, logs-caddy, map-build, map-status, geo-import, geo-check, trip-check, route-sample, backup-now, verify-backup, update-os, reboot, revoke-sessions]
 concurrency: server-ops
 permissions:
   contents: read

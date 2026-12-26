@@ -9,9 +9,12 @@ export function configureApp(app: NestExpressApplication): void {
   app.useBodyParser('json', { limit: '4mb' });
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // за обратным прокси настоящий адрес клиента приходит в заголовке
-  app.use((_req: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => {
+  app.use((req: { path: string }, res: { setHeader(k: string, v: string): void }, next: () => void) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'no-store');
+    // Ответы службы не хранятся нигде. Исключения: библиотеки в /vendor/ лежат под номером версии и не меняются
+    // (телефон водителя качает их один раз), а страница навигатора проверяется на свежесть при каждом открытии.
+    const p = req.path;
+    res.setHeader('Cache-Control', p.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : p.startsWith('/nav/') ? 'no-cache' : 'no-store');
     next();
   });
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);

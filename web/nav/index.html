@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Tarvuz · Навигатор</title>
+<link rel="stylesheet" href="/vendor/maplibre-gl-5.24.2/maplibre-gl.css">
+<style>
+:root{--g:#0F4D2E;--gd:#0A3520;--ink:#14211A;--mute:#4D5E55;--card:#fff;--line:#E1E7E3;--route:#1A73E8;--amber:#FFC400}
+body.night{--ink:#EEF3F0;--mute:#A9B8AF;--card:#1B2420;--line:#2C3A33}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;font:15px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#dfe5e0;user-select:none;-webkit-user-select:none}
+body.night{background:#10161a}
+#map{position:absolute;inset:0}
+.maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right{display:none}
+
+/* подсказка манёвра */
+#top{position:absolute;left:10px;right:10px;top:10px;background:var(--g);color:#fff;border-radius:18px;padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.28);z-index:5;min-height:76px}
+#top.soft{background:var(--card);color:var(--ink)}
+#ic{width:56px;height:56px;flex:0 0 56px}
+#ic svg{width:100%;height:100%;display:block}
+#ic.flip svg{transform:scaleX(-1)}
+#tx{flex:1;min-width:0}
+#dist{font-size:32px;font-weight:800;line-height:1.05;letter-spacing:-.5px}
+#street{font-size:16px;font-weight:600;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+#then{flex:0 0 auto;text-align:center;border-left:1px solid rgba(255,255,255,.25);padding-left:12px;display:none}
+#then .l{font-size:11px;opacity:.8}
+#then .i{width:30px;height:30px;margin:2px auto 0}
+#then .i.flip svg{transform:scaleX(-1)}
+#then .d{font-size:12px;font-weight:700}
+
+/* стрелка машины: в режиме ведения стоит на месте, карта едет под ней */
+#puck{position:absolute;left:50%;top:69%;width:64px;height:64px;margin:-32px 0 0 -32px;z-index:4;pointer-events:none;display:none;filter:drop-shadow(0 4px 6px rgba(0,0,0,.35))}
+.mk-puck{width:44px;height:44px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.35))}
+.mk-pin{width:36px;height:46px}
+
+#speed{position:absolute;left:12px;bottom:92px;width:64px;height:64px;border-radius:32px;background:var(--card);color:var(--ink);display:none;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:5;line-height:1}
+#speed b{font-size:24px;font-weight:800}
+#speed span{font-size:10px;color:var(--mute);margin-top:2px}
+
+.fab{position:absolute;right:12px;width:52px;height:52px;border-radius:26px;border:0;background:var(--card);color:var(--ink);box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:5;display:flex;align-items:center;justify-content:center;padding:0}
+.fab svg{width:26px;height:26px}
+#b-center{bottom:216px;background:var(--route);color:#fff;display:none}
+#b-over{bottom:154px}
+#b-sound{bottom:92px}
+.fab.off{opacity:.55}
+
+#bar{position:absolute;left:10px;right:10px;bottom:10px;background:var(--card);border-radius:18px;padding:10px 12px 10px 16px;display:flex;align-items:center;gap:10px;box-shadow:0 6px 20px rgba(0,0,0,.22);z-index:5;min-height:70px}
+#eta{flex:1;min-width:0}
+#eta .a{font-size:24px;font-weight:800;line-height:1.1;white-space:nowrap}
+#eta .b{font-size:13px;color:var(--mute);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb{height:48px;min-width:48px;border-radius:14px;border:1px solid var(--line);background:transparent;color:var(--ink);font:inherit;font-weight:700;font-size:13px;padding:0 12px;display:flex;align-items:center;justify-content:center;gap:6px}
+.tb svg{width:22px;height:22px}
+#b-close{border-color:transparent;background:rgba(214,40,57,.12);color:#D62839}
+
+#msg{position:absolute;left:50%;top:104px;transform:translateX(-50%);background:rgba(20,33,26,.92);color:#fff;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:600;z-index:6;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#fail{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:28px;background:var(--card);z-index:9;flex-direction:column;gap:14px;font-size:16px}
+#fail button{height:52px;border-radius:14px;border:0;background:var(--g);color:#fff;font:inherit;font-weight:700;padding:0 22px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="top" class="soft"><div id="ic"></div><div id="tx"><div id="dist">…</div><div id="street"></div></div><div id="then"><div class="l"></div><div class="i"></div><div class="d"></div></div></div>
+<div id="msg"></div>
+<div id="puck"></div>
+<div id="speed"><b>0</b><span></span></div>
+<button class="fab" id="b-center" aria-label="center"></button>
+<button class="fab" id="b-over" aria-label="overview"></button>
+<button class="fab" id="b-sound" aria-label="sound"></button>
+<div id="bar"><div id="eta"><div class="a">…</div><div class="b"></div></div><button class="tb" id="b-ext"></button><button class="tb" id="b-close"></button></div>
+<div id="fail"><div id="fail-t"></div><button id="fail-b"></button></div>
+<script src="/vendor/maplibre-gl-5.24.2/maplibre-gl.js"></script>
+<script src="nav.js"></script>
+</body>
+</html>

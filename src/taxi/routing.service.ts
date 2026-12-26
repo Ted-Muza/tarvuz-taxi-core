@@ -1,15 +1,77 @@
 import { Injectable } from '@nestjs/common';
 import { haversineM } from '../core';
 
+export type Turn = 'left' | 'right' | 'slight-left' | 'slight-right' | 'sharp-left' | 'sharp-right' | 'uturn' | 'straight' | 'roundabout' | 'arrive';
+
+/** Манёвр на пути: что сделать, где и через сколько метров от начала маршрута. */
+export interface RouteStep {
+  /** готовая подпись на языке водителя: «направо, улица Навоий» */
+  text: string;
+  /** метров от предыдущего манёвра (у первого — от начала маршрута) */
+  m: number;
+  lat: number;
+  lon: number;
+  /** метров от начала маршрута до манёвра */
+  at: number;
+  turn: Turn;
+  /** на кольце: номер съезда */
+  exit?: number;
+  /** название дороги после манёвра */
+  name?: string;
+}
+
 export interface Route {
   km: number;
   minutes: number;
+  /** точная длина и время: навигатор по ним считает остаток пути */
+  meters: number;
+  seconds: number;
   /** линия пути: [широта, долгота] */
   line: [number, number][];
-  /** повороты по пути: для подсказок водителю */
-  steps: { text: string; m: number; lat: number; lon: number }[];
+  /** манёвры по пути: для подсказок водителю и навигатора */
+  steps: RouteStep[];
   /** true: сервер маршрутов не ответил, расстояние прикинуто по прямой с поправкой */
   approx: boolean;
+}
+
+const TURN_OF: Record<string, Turn> = {
+  left: 'left', right: 'right', 'slight left': 'slight-left', 'slight right': 'slight-right', 'sharp left': 'sharp-left', 'sharp right': 'sharp-right', straight: 'straight', uturn: 'uturn',
+};
+
+/**
+ * Шаги OSRM превращаются в манёвры для водителя. Остаются только те, где надо что-то сделать: повороты, развороты,
+ * кольца, развилки и съезды, прибытие. «Дорога сменила название» и «едем прямо через перекрёсток» пропускаются,
+ * иначе навигатор говорил бы на каждом перекрёстке.
+ */
+export function maneuvers(osrmSteps: any[], lang: 'ru' | 'uz'): RouteStep[] {
+  const out: RouteStep[] = [];
+  let at = 0;
+  let prevAt = 0;
+  for (const s of osrmSteps ?? []) {
+    const type = String(s?.maneuver?.type ?? '');
+    const mod = String(s?.maneuver?.modifier ?? '');
+    const here = at;
+    at += Number(s?.distance) || 0;
+    let turn: Turn | null = null;
+    if (type === 'arrive') turn = 'arrive';
+    else if (type === 'roundabout' || type === 'rotary') turn = 'roundabout';
+    else if (type === 'roundabout turn') turn = TURN_OF[mod] ?? 'straight';
+    else if (['turn', 'end of road', 'fork', 'on ramp', 'off ramp', 'merge', 'continue', 'new name'].includes(type)) {
+      const t = TURN_OF[mod];
+      // «прямо» и плавный изгиб той же дороги манёвром не считаются
+      if (t && t !== 'straight' && !((type === 'new name' || type === 'continue') && t.startsWith('slight'))) turn = t;
+    }
+    if (!turn || !Array.isArray(s?.maneuver?.location)) continue;
+    const name = s.name ? String(s.name) : undefined;
+    const exit = turn === 'roundabout' && Number(s.maneuver.exit) > 0 ? Number(s.maneuver.exit) : undefined;
+    const word =
+      turn === 'arrive' ? (lang === 'uz' ? 'yetib keldingiz' : 'прибытие')
+        : turn === 'roundabout' ? (lang === 'uz' ? `aylanma yo‘l${exit ? `, ${exit}-chiqish` : ''}` : `кольцо${exit ? `, ${exit}-й съезд` : ''}`)
+          : (lang === 'uz' ? TURN_UZ : TURN)[mod] ?? (lang === 'uz' ? 'to‘g‘riga' : 'прямо');
+    out.push({ text: `${word}${name && turn !== 'arrive' ? `, ${name}` : ''}`, m: Math.round(here - prevAt), lat: s.maneuver.location[1], lon: s.maneuver.location[0], at: Math.round(here), turn, ...(exit ? { exit } : {}), ...(name ? { name } : {}) });
+    prevAt = here;
+  }
+  return out;
 }
 
 const TURN_UZ: Record<string, string> = {
@@ -44,7 +106,7 @@ export class RoutingService {
 
   async route(a: { lat: number; lon: number }, b: { lat: number; lon: number }, steps = false, lang: 'ru' | 'uz' = 'ru'): Promise<Route> {
     const straight = haversineM(a.lat, a.lon, b.lat, b.lon) / 1000;
-    const fallback: Route = { km: Math.round(straight * 1.3 * 100) / 100, minutes: Math.max(1, Math.round((straight * 1.3) / 0.5)), line: [[a.lat, a.lon], [b.lat, b.lon]], steps: [], approx: true };
+    const fallback: Route = { km: Math.round(straight * 1.3 * 100) / 100, minutes: Math.max(1, Math.round((straight * 1.3) / 0.5)), meters: Math.round(straight * 1300), seconds: Math.max(60, Math.round((straight * 1.3) / 0.5) * 60), line: [[a.lat, a.lon], [b.lat, b.lon]], steps: [], approx: true };
     const base = process.env.OSRM_URL;
     if (!base || process.env.NODE_ENV === 'test' || Date.now() < this.downUntil || straight > 400) return fallback;
     const key = [a.lat, a.lon, b.lat, b.lon].map((n) => n.toFixed(4)).join(',') + (steps ? 's' + lang : '');
@@ -61,13 +123,10 @@ export class RoutingService {
       const route: Route = {
         km: Math.round(rt.distance / 10) / 100,
         minutes: Math.max(1, Math.round(rt.duration / 60)),
+        meters: Math.round(rt.distance),
+        seconds: Math.round(rt.duration),
         line: (rt.geometry?.coordinates ?? []).map((c: [number, number]) => [c[1], c[0]]),
-        steps: steps
-          ? (rt.legs?.[0]?.steps ?? []).filter((s: any) => s.maneuver?.type !== 'depart').map((s: any) => ({
-              text: s.maneuver?.type === 'arrive' ? (lang === 'uz' ? 'yetib keldingiz' : 'прибытие') : `${(lang === 'uz' ? TURN_UZ : TURN)[s.maneuver?.modifier] ?? (lang === 'uz' ? 'to‘g‘riga' : 'прямо')}${s.name ? `, ${s.name}` : ''}`,
-              m: Math.round(s.distance), lat: s.maneuver.location[1], lon: s.maneuver.location[0],
-            }))
-          : [],
+        steps: steps ? maneuvers(rt.legs?.[0]?.steps ?? [], lang) : [],
         approx: false,
       };
       if (this.cache.size > 3000) this.cache.clear();
