@@ -13,7 +13,7 @@ describe('манёвры навигатора из шагов OSRM', () => {
     step('new name', 'straight', 80, 'Амир Темур'), // дорога сменила название: не манёвр
     step('turn', 'right', 300, 'Бобур'),
     step('turn', 'straight', 50, 'Бобур'), // прямо через перекрёсток: не манёвр
-    step('continue', 'slight left', 40, 'Бобур'), // дорога чуть уходит в сторону: не манёвр
+    step('new name', 'slight left', 40, 'Бобур'), // дорога сменила название и чуть уходит в сторону: не манёвр
     step('roundabout', 'right', 60, 'Кольцо', { exit: 2 }),
     step('exit roundabout', 'right', 200, 'Мустақиллик'),
     step('fork', 'slight left', 150, 'Трасса'),
@@ -49,6 +49,12 @@ describe('манёвры навигатора из шагов OSRM', () => {
     expect(uz[1].text).toBe('aylanma yo‘l, 2-chiqish, Кольцо');
     expect(ru[4].text).toBe('прибытие');
     expect(uz[4].text).toBe('yetib keldingiz');
+  });
+
+  it('«остаться на своей дороге, повернув» — это подсказка, даже если поворот плавный', () => {
+    const m = maneuvers([step('depart', undefined, 100, 'А'), step('continue', 'slight right', 300, 'А'), step('continue', 'straight', 50, 'А'), step('continue', 'left', 80, 'А'), step('arrive', undefined, 0, 'А')], 'ru');
+    expect(m.map((x) => [x.turn, x.at])).toEqual([['slight-right', 100], ['left', 450], ['arrive', 530]]);
+    expect(m[0].text).toBe('правее, А');
   });
 
   it('пустой или битый ответ не роняет расчёт', () => {

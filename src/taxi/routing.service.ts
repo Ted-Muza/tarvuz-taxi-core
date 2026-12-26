@@ -58,8 +58,9 @@ export function maneuvers(osrmSteps: any[], lang: 'ru' | 'uz'): RouteStep[] {
     else if (type === 'roundabout turn') turn = TURN_OF[mod] ?? 'straight';
     else if (['turn', 'end of road', 'fork', 'on ramp', 'off ramp', 'merge', 'continue', 'new name'].includes(type)) {
       const t = TURN_OF[mod];
-      // «прямо» и плавный изгиб той же дороги манёвром не считаются
-      if (t && t !== 'straight' && !((type === 'new name' || type === 'continue') && t.startsWith('slight'))) turn = t;
+      // «прямо» манёвром не считается; смена названия дороги тоже, пока дорога идёт почти прямо.
+      // «continue» у OSRM значит «чтобы остаться на своей дороге, здесь надо повернуть»: это подсказка водителю, даже если поворот плавный.
+      if (t && t !== 'straight' && !(type === 'new name' && t.startsWith('slight'))) turn = t;
     }
     if (!turn || !Array.isArray(s?.maneuver?.location)) continue;
     const name = s.name ? String(s.name) : undefined;
