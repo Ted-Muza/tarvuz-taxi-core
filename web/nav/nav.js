@@ -484,7 +484,7 @@
   // ---------- проба без приложения: страница сама едет по образцу маршрута ----------
   var demoRoute = null;
   function demo() {
-    fetch('demo.json').then(function (r) { return r.json(); }).then(function (j) {
+    fetch('demo.json?v=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) {
       var r = j[LANG] || j.ru;
       demoRoute = r;
       window.nav.target({ lat: r.line[r.line.length - 1][0], lon: r.line[r.line.length - 1][1], text: T('Образец маршрута', 'Namuna yo‘nalish') });

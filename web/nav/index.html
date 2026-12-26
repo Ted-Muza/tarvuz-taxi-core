@@ -71,6 +71,7 @@ body.night{background:#10161a}
 <div id="bar"><div id="eta"><div class="a">…</div><div class="b"></div></div><button class="tb" id="b-ext"></button><button class="tb" id="b-close"></button></div>
 <div id="fail"><div id="fail-t"></div><button id="fail-b"></button></div>
 <script src="/vendor/maplibre-gl-5.24.2/maplibre-gl.js"></script>
-<script src="nav.js"></script>
+<!-- сценарий берётся каждый раз свежим: промежуточные хранилища сети могут держать старую копию файла с тем же адресом -->
+<script>document.write('<script src="nav.js?v=' + Date.now() + '"><\/script>');</script>
 </body>
 </html>
