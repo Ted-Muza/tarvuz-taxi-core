@@ -29,6 +29,11 @@ interface DriverBody {
   techPassport?: string; insuranceUntil?: string; taxiLicenceNo?: string; taxiLicenceUntil?: string; note?: string; attributes?: string[]; extraGroupIds?: number[];
 }
 
+interface ImportDriver {
+  row?: number; callsign?: string; fullName?: string; phone?: string; group?: string; priority?: number;
+  carBrand?: string; carModel?: string; carColor?: string; carPlate?: string; note?: string;
+}
+
 /** Справочники и карточки: водители, атрибуты, клиенты, адреса, сотрудники, маршрут. */
 @Controller()
 export class AdminController {
@@ -147,6 +152,67 @@ export class AdminController {
     if (b.password) await this.auth.setDriverPassword(id, String(b.password));
     await this.audit.log(who, 'driver_update', 'driver', id, { active, passwordChanged: !!b.password });
     return { ok: true };
+  }
+
+  /**
+   * Загрузка водителей списком (выгрузка экипажей из Такси Мастер): только администратор.
+   * Пароли не переносятся: водитель без пароля войти не может, пароль ему выдаёт администратор в карточке.
+   * Водитель с таким телефоном, который уже есть, не трогается. С dryRun ничего не записывается: только отчёт, что будет.
+   */
+  @Roles()
+  @Post('drivers-import')
+  async importDrivers(@Who() who: Principal, @Body() b: { serviceId?: number; defaultGroupId?: number; dryRun?: boolean; items?: ImportDriver[] }) {
+    const serviceId = this.service(who, b?.serviceId);
+    if (!Array.isArray(b?.items) || !b.items.length || b.items.length > 2000) throw new BadRequestException('нужен список от 1 до 2000 водителей');
+    const groups = (await this.db.query('SELECT id, name FROM crew_groups WHERE service_id=$1', [serviceId])).rows as { id: number; name: string }[];
+    const norm = (v: unknown) => String(v ?? '').toLowerCase().replace(/[‘’ʻʼ`´']/g, "'").replace(/\s+/g, ' ').trim();
+    const byName = new Map(groups.map((g) => [norm(g.name), g.id]));
+    const fallback = groups.find((g) => g.id === Number(b.defaultGroupId))?.id ?? null;
+    const have = (await this.db.query('SELECT phone, callsign, service_id FROM drivers')).rows as { phone: string; callsign: string | null; service_id: number }[];
+    const phones = new Set(have.map((d) => d.phone));
+    const callsigns = new Set(have.filter((d) => d.service_id === serviceId && d.callsign).map((d) => norm(d.callsign)));
+    const seen = new Map<string, number>();
+    const problems: { row: number; callsign: string | null; reason: string }[] = [];
+    const ready: { row: number; groupId: number; fullName: string; phone: string; callsign: string | null; priority: number; brand: string | null; model: string | null; color: string | null; plate: string | null; note: string | null }[] = [];
+    let exists = 0;
+    b.items.forEach((it, i) => {
+      const row = Number(it?.row) > 0 ? Number(it.row) : i + 1;
+      const callsign = str(it?.callsign, 20);
+      const bad = (reason: string) => problems.push({ row, callsign, reason });
+      const fullName = str(it?.fullName, 120);
+      if (!fullName) return bad('не указано имя');
+      let phone: string;
+      try {
+        phone = normPhone(String(it?.phone ?? ''));
+      } catch {
+        return bad('неверный номер телефона');
+      }
+      if (!/^\+998\d{9}$/.test(phone)) return bad('телефон не похож на номер Узбекистана (+998 и 9 цифр)');
+      if (seen.has(phone)) return bad(`телефон повторяется в файле (строка ${seen.get(phone)})`);
+      seen.set(phone, row);
+      if (phones.has(phone)) return void exists++;
+      if (callsign && callsigns.has(norm(callsign))) return bad(`позывной ${callsign} уже у другого водителя`);
+      const groupId = (it?.group ? byName.get(norm(it.group)) : undefined) ?? fallback;
+      if (!groupId) return bad(it?.group ? `группы «${String(it.group).slice(0, 40)}» нет: выберите группу для таких водителей` : 'не указана группа');
+      if (callsign) callsigns.add(norm(callsign));
+      const priority = Number.isInteger(Number(it?.priority)) ? Math.max(-1000, Math.min(1000, Number(it.priority))) : 0;
+      ready.push({ row, groupId, fullName, phone, callsign, priority, brand: str(it?.carBrand, 40), model: str(it?.carModel, 40), color: str(it?.carColor, 40), plate: str(it?.carPlate, 20)?.toUpperCase() ?? null, note: str(it?.note, 500) });
+    });
+    if (b.dryRun !== true && ready.length) {
+      await this.db.tx(async (db) => {
+        for (const d of ready) {
+          await db.query(
+            `INSERT INTO drivers (service_id, group_id, full_name, phone, callsign, priority, car_brand, car_model, car_color, car_plate, car, note)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+            [serviceId, d.groupId, d.fullName, d.phone, d.callsign, d.priority, d.brand, d.model, d.color, d.plate, [d.brand, d.model, d.color, d.plate].filter(Boolean).join(' ') || null, d.note],
+          );
+        }
+      });
+      await this.audit.log(who, 'drivers_import', 'driver', null, { sent: b.items.length, added: ready.length, exists, problems: problems.length });
+    }
+    const perGroup: Record<string, number> = {};
+    for (const d of ready) { const n = groups.find((g) => g.id === d.groupId)!.name; perGroup[n] = (perGroup[n] ?? 0) + 1; }
+    return { dryRun: b.dryRun === true, total: b.items.length, added: ready.length, exists, problems, perGroup };
   }
 
   private async setExtraGroups(driverId: number, serviceId: number, mainGroup: number, ids?: number[]) {

@@ -261,4 +261,46 @@ describeDb('вход по ролям и мгновенные сообщения'
     expect((await http.get(`/api/v1/orders-by-date?serviceId=${serviceId}&date=${day}`).set(as('oper')).expect(200)).body.some((o: any) => o.id === st.id)).toBe(true);
     await http.post(`/api/v1/orders/${st.id}/cancel`).set(as('oper')).send({ reason: 'Тест' }).expect(201);
   });
+
+  it('загрузка водителей списком: проба без записи, группы по названию, повторы и занятые телефоны, вход только после выдачи пароля', async () => {
+    const adm = as('admin');
+    await http.post('/api/v1/drivers-import').set(as('oper')).send({ items: [] }).expect(403);
+    await http.post('/api/v1/drivers-import').set(adm).send({ serviceId, items: [] }).expect(400);
+    const items = [
+      { row: 2, callsign: '00029', fullName: 'Алиев Вали Ганиевич', phone: '+998901110001', group: 'bo’ka', priority: 3, carBrand: 'Chevrolet', carModel: 'Cobalt', carColor: 'OQ', carPlate: '01a111aa', note: 'Такси Мастер: водитель 12, машина 7' },
+      { row: 3, callsign: '00038', fullName: 'Каримов Саид', phone: '901110002', group: 'BO`KA' }, // девять цифр: номер Узбекистана
+      { row: 4, callsign: '00040', fullName: 'Повтор Телефона', phone: '998901110001', group: 'BO`KA' },
+      { row: 5, callsign: '00041', fullName: 'Уже Есть', phone: '+998900000401', group: 'BO`KA' }, // такой водитель заведён раньше
+      { row: 6, callsign: '00042', fullName: 'Плохой Телефон', phone: '12345', group: 'BO`KA' },
+      { row: 7, callsign: '00043', fullName: 'Другая Группа', phone: '+998901110003', group: 'Комфорт' },
+      { row: 8, callsign: '00029', fullName: 'Занятый Позывной', phone: '+998901110004', group: 'BO`KA' },
+      { row: 9, callsign: '00044', fullName: '', phone: '+998901110005', group: 'BO`KA' },
+    ];
+    const count = async () => Number((await db.query('SELECT count(*) AS n FROM drivers')).rows[0].n);
+    const before = await count();
+    // проба: ничего не записано, но видно, что будет
+    const dry = (await http.post('/api/v1/drivers-import').set(adm).send({ serviceId, dryRun: true, items }).expect(201)).body;
+    expect(dry).toMatchObject({ dryRun: true, total: 8, added: 2, exists: 1 });
+    expect(dry.problems.map((p: any) => [p.row, p.reason.split(':')[0].split(' (')[0]])).toEqual([
+      [4, 'телефон повторяется в файле'], [6, 'неверный номер телефона'], [7, 'группы «Комфорт» нет'], [8, 'позывной 00029 уже у другого водителя'], [9, 'не указано имя'],
+    ]);
+    expect(await count()).toBe(before);
+    // с группой «для остальных» водитель из незнакомой группы тоже проходит
+    const real = (await http.post('/api/v1/drivers-import').set(adm).send({ serviceId, defaultGroupId: groupId, items }).expect(201)).body;
+    expect(real).toMatchObject({ dryRun: false, added: 3, exists: 1, perGroup: { 'BO`KA': 3 } });
+    expect(await count()).toBe(before + 3);
+    const list = (await http.get(`/api/v1/drivers-full?serviceId=${serviceId}`).set(adm).expect(200)).body;
+    const a = list.find((x: any) => x.phone === '+998901110001');
+    expect(a).toMatchObject({ callsign: '00029', fullName: 'Алиев Вали Ганиевич', priority: 3, carBrand: 'Chevrolet', carModel: 'Cobalt', carColor: 'OQ', carPlate: '01A111AA', car: 'Chevrolet Cobalt OQ 01A111AA', hasPassword: false, note: 'Такси Мастер: водитель 12, машина 7' });
+    expect(list.find((x: any) => x.phone === '+998901110002')).toMatchObject({ callsign: '00038', hasPassword: false });
+    // повторная загрузка того же файла никого не дублирует
+    const again = (await http.post('/api/v1/drivers-import').set(adm).send({ serviceId, defaultGroupId: groupId, items }).expect(201)).body;
+    expect(again).toMatchObject({ added: 0, exists: 4 });
+    expect(await count()).toBe(before + 3);
+    // без пароля водитель войти не может; после выдачи пароля входит
+    await http.post('/api/v1/auth/driver/login').send({ phone: '+998901110001', password: '' }).expect(401);
+    await http.post('/api/v1/auth/driver/login').send({ phone: '+998901110001', password: 'любой-пароль-1' }).expect(401);
+    await http.post(`/api/v1/drivers-full/${a.id}`).set(adm).send({ ...a, password: 'выданный-пароль-1' }).expect(201);
+    await http.post('/api/v1/auth/driver/login').send({ phone: '+998901110001', password: 'выданный-пароль-1' }).expect(201);
+  });
 });

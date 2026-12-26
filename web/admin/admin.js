@@ -21,6 +21,7 @@ async function section(s) {
   if (s === 'drv') return secDrv(m);
   if (s === 'tar') {
     const list = await api('tariffs-full?serviceId=' + sid).catch(() => []);
+    if (cur !== 'tar') return;
     m.innerHTML = head(tr('Тарифы и черта города', 'Tariflar va shahar chegarasi')) + (admin ? `<div class="box" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;max-width:900px"><label class="f" style="flex:1 1 200px">${tr('Новый тариф: название', 'Yangi tarif: nomi')}<input id="tn-name" placeholder="${tr('Комфорт', 'Komfort')}"></label><label class="f" style="flex:1 1 200px">${tr('Скопировать числа из', 'Raqamlarni nusxalash')}<select id="tn-from">${list.map((t) => `<option value="${t.id}">${esc(t.params.name || t.name)}</option>`).join('')}</select></label><button class="btn" id="tn-go">${tr('Создать тариф', 'Tarif yaratish')}</button></div>` : '') + list.map((t) => tariffBox(t)).join('');
     list.forEach((t) => { tariffBind(t); boundaryInit(t); });
     $('tn-go')?.addEventListener('click', async () => { if (await act(() => api('tariffs-new', 'POST', { serviceId: sid, name: $('tn-name').value, copyFrom: Number($('tn-from').value) }), tr('Тариф создан. Привяжите его к группе в разделе «Группы и правила».', 'Tarif yaratildi. Uni «Guruhlar va qoidalar» bo‘limida guruhga biriktiring.'))) section('tar'); });
@@ -40,7 +41,7 @@ async function section(s) {
 function secSum(m, S) {
   m.innerHTML = head(tr('Сводка за день', 'Kunlik hisobot')) + dateBar('sd') + '<div id="sumBody"></div>';
   const load = async () => {
-    const [d, drivers] = await Promise.all([api(`reports/daily?serviceId=${sid}&date=${$('sd').value}`).catch((e) => (toast(e.message, true), null)), api('drivers?serviceId=' + sid).catch(() => [])]); if (!d) return;
+    const [d, drivers] = await Promise.all([api(`reports/daily?serviceId=${sid}&date=${$('sd').value}`).catch((e) => (toast(e.message, true), null)), api('drivers?serviceId=' + sid).catch(() => [])]); if (!d || !$('sumBody')) return;
     const rides = d.orders.byState?.done || 0;
     $('sumBody').innerHTML = `<div class="cards" style="margin-bottom:16px">
       <div class="box"><span class="mute">${tr('Заказов', 'Buyurtmalar')}</span><b>${d.orders.created}</b><span style="font-size:12px;color:var(--g);font-weight:600">${tr('выполнено', 'bajarildi')} ${d.orders.donePercent}%</span></div>
@@ -61,7 +62,7 @@ function secSum(m, S) {
 // ---------- заказы ----------
 async function secOrd(m, S) {
   m.innerHTML = head(tr('Журнал заказов', 'Buyurtmalar jurnali')) + dateBar('od') + '<div id="ordBody"></div>';
-  const load = async () => { const list = await api(`orders-by-date?serviceId=${sid}&date=${$('od').value}`).catch((e) => (toast(e.message, true), [])); ordTable($('ordBody'), list, S, load); };
+  const load = async () => { const list = await api(`orders-by-date?serviceId=${sid}&date=${$('od').value}`).catch((e) => (toast(e.message, true), [])); if ($('ordBody')) ordTable($('ordBody'), list, S, load); };
   $('od-go').addEventListener('click', load); load();
 }
 function ordTable(box, list, S, reload) {
@@ -75,16 +76,18 @@ function ordTable(box, list, S, reload) {
 let drvList = [], attrList = [];
 async function secDrv(m, editId) {
   [drvList, attrList] = await Promise.all([api('drivers-full?serviceId=' + sid).catch(() => []), api('attributes-all?serviceId=' + sid).catch(() => [])]);
+  if (cur !== 'drv') return;
   const lab = { free: tr('свободен', 'bo‘sh'), busy: tr('на заказе', 'buyurtmada'), offline: tr('не на линии', 'liniyada emas'), off: tr('отключён', 'o‘chirilgan') };
   m.innerHTML = head(tr('Водители и машины', 'Haydovchilar va mashinalar'), `${svcName()} · ${tr('всего', 'jami')} ${drvList.length}`) +
-    (admin ? `<div><button class="btn" id="d-new">${tr('+ Новый водитель', '+ Yangi haydovchi')}</button></div>` : '') + '<div id="d-form"></div>' +
+    (admin ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="d-new">${tr('+ Новый водитель', '+ Yangi haydovchi')}</button><button class="btn line" id="d-imp">${tr('Загрузить из файла', 'Fayldan yuklash')}</button></div>` : '') + '<div id="d-form"></div>' +
     `<div class="box"><div style="overflow-x:auto"><table class="t" style="min-width:820px"><thead><tr><th>${tr('Позывной', 'Chaqiruv')}</th><th>${tr('Водитель', 'Haydovchi')}</th><th>${tr('Машина', 'Mashina')}</th><th>${tr('Документы', 'Hujjatlar')}</th><th>${tr('Группа и атрибуты', 'Guruh va atributlar')}</th><th>${tr('Состояние', 'Holat')}</th><th class="r">${tr('Баланс', 'Balans')}</th><th></th></tr></thead><tbody>${drvList.map((d) => `<tr style="${d.active ? '' : 'opacity:.55'}"><th>${esc(d.callsign || '')}</th><td>${esc(d.fullName)}<div class="mute">${esc(d.phone)}</div></td>
       <td>${esc([d.carBrand, d.carModel].filter(Boolean).join(' ') || d.car || '')}<div class="mute">${esc([d.carColor, d.carPlate, d.carYear].filter(Boolean).join(' · '))}</div></td>
       <td>${docPill(tr('права', 'guvohnoma'), d.licenceUntil)}${docPill(tr('лицензия', 'litsenziya'), d.taxiLicenceUntil)}${docPill(tr('страховка', 'sug‘urta'), d.insuranceUntil)}${!d.licenceNo && !d.taxiLicenceNo ? `<span class="mute">${tr('не заполнены', 'to‘ldirilmagan')}</span>` : ''}</td>
-      <td>${esc(d.group)}<div class="mute">${esc(d.attributes.join(', '))}</div></td><td><span class="pill ${d.status === 'free' ? 'go' : d.status === 'off' ? 'bad' : ''}">${lab[d.status]}</span></td>
+      <td>${esc(d.group)}<div class="mute">${esc(d.attributes.join(', '))}</div></td><td><span class="pill ${d.status === 'free' ? 'go' : d.status === 'off' ? 'bad' : ''}">${lab[d.status]}</span>${d.active && !d.hasPassword ? ` <span class="pill warn" title="${tr('Пароль не выдан: войти в Tarvuz Pro водитель не может', 'Parol berilmagan: haydovchi Tarvuz Pro ga kira olmaydi')}">${tr('нет пароля', 'parol yo‘q')}</span>` : ''}</td>
       <td class="r" style="${d.balance < 0 ? 'color:var(--redd);font-weight:700' : ''}">${num(d.balance) || 0}</td>
       <td class="r" style="white-space:nowrap"><button class="btn line sm" data-money="${d.id}">${tr('Баланс', 'Balans')}</button>${admin ? ` <button class="btn line sm" data-edit="${d.id}">${tr('Карточка', 'Kartochka')}</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="8" class="mute">${tr('Водителей пока нет.', 'Hali haydovchi yo‘q.')}</td></tr>`}</tbody></table></div></div>`;
   $('d-new')?.addEventListener('click', () => drvForm(null));
+  $('d-imp')?.addEventListener('click', drvImport);
   document.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => drvForm(drvList.find((d) => d.id === Number(b.dataset.edit)))));
   document.querySelectorAll('[data-money]').forEach((b) => b.addEventListener('click', () => moneyForm(drvList.find((d) => d.id === Number(b.dataset.money)))));
   if (editId) drvForm(drvList.find((d) => d.id === editId));
@@ -97,7 +100,7 @@ function moneyForm(d) {
   $('d-form').scrollIntoView({ behavior: 'smooth' });
   $('m-x').addEventListener('click', () => ($('d-form').innerHTML = ''));
   $('m-go').addEventListener('click', async () => { if (await act(() => api(`drivers/${d.id}/balance`, 'POST', { kind: $('m-kind').value, amount: Number($('m-sum').value.replace(/\D/g, '')), note: $('m-note').value || undefined }), tr('Проведено', 'O‘tkazildi'))) secDrv($('admain')); });
-  api(`drivers/${d.id}/ledger`).then((l) => { $('m-led').innerHTML = `<b>${tr('Последние операции', 'Oxirgi amallar')}:</b><br>` + (l || []).slice(0, 12).map((x) => `${dm(x.at)} · ${esc(x.kind)}${x.orderId ? ' №' + x.orderId : ''} · ${x.amount > 0 ? '+' : ''}${num(x.amount)}${x.note ? ' · ' + esc(x.note) : ''}`).join('<br>'); }).catch(() => {});
+  api(`drivers/${d.id}/ledger`).then((l) => { if ($('m-led')) $('m-led').innerHTML = `<b>${tr('Последние операции', 'Oxirgi amallar')}:</b><br>` + (l || []).slice(0, 12).map((x) => `${dm(x.at)} · ${esc(x.kind)}${x.orderId ? ' №' + x.orderId : ''} · ${x.amount > 0 ? '+' : ''}${num(x.amount)}${x.note ? ' · ' + esc(x.note) : ''}`).join('<br>'); }).catch(() => {});
 }
 function drvForm(d) {
   const v = d || { attributes: [], extraGroupIds: [], active: true, groupId: cat.groups[0]?.id };
@@ -127,6 +130,80 @@ function drvForm(d) {
       carBrand: $('d-brand').value, carModel: $('d-model').value, carColor: $('d-color').value, carPlate: $('d-plate').value, carYear: $('d-year').value, techPassport: $('d-tp').value, insuranceUntil: $('d-ins').value,
       attributes: [...document.querySelectorAll('.d-at:checked')].map((x) => x.value), note: $('d-note').value, active: d ? $('d-active').checked : true };
     if (await act(() => api(d ? 'drivers-full/' + d.id : 'drivers-full', 'POST', body), d ? tr('Карточка сохранена', 'Kartochka saqlandi') : tr('Водитель заведён: вход в Tarvuz Pro по телефону и паролю', 'Haydovchi qo‘shildi: Tarvuz Pro ga telefon va parol bilan kiradi'))) secDrv($('admain'));
+  });
+  // пароль из восьми случайных цифр: его видит только тот, кто сейчас за этим экраном, и сам сообщает водителю
+  const gen = document.createElement('button');
+  gen.className = 'btn line sm'; gen.type = 'button'; gen.style.marginTop = '4px'; gen.textContent = tr('Придумать пароль', 'Parol o‘ylab topish');
+  gen.addEventListener('click', () => { const a = new Uint32Array(8); crypto.getRandomValues(a); $('d-pass').value = [...a].map((n) => n % 10).join(''); toast(tr('Пароль в поле. Сохраните карточку и сообщите его водителю.', 'Parol maydonda. Kartochkani saqlang va haydovchiga ayting.')); });
+  $('d-pass').parentElement.appendChild(gen);
+}
+
+/** Разбор таблицы с разделителем «;» (так сохраняет Такси Мастер); кавычки и точки с запятой внутри них учитываются. */
+function parseTable(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ';') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+/** Водители из выгрузки справочника «Экипажи» Такси Мастер. Пароли и заметки с паролями в файл не входят и не читаются. */
+function driversFromTable(rows) {
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  const col = (...names) => { for (const n of names) { const i = head.findIndex((h) => h === n); if (i >= 0) return i; } return -1; };
+  const c = { call: col('позывной'), name: col('водитель', 'фио', 'ф.и.о.'), car: col('автомобиль'), group: col('группа экипажа', 'группа'), phone: col('основной телефон водителя', 'телефон'), prio: col('статический приоритет'), did: col('ид водителя'), cid: col('ид автомобиля') };
+  if (c.name < 0 || c.phone < 0) return null;
+  const v = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
+  return rows.slice(1).map((r, i) => {
+    // машина в Такси Мастер записана как «код [марка модель] (цвет) госномер»
+    const m = /^\s*(\S+)\s*\[(.*?)\]\s*\((.*?)\)\s*(.*)$/.exec(v(r, c.car));
+    const mm = m ? m[2].trim().split(/\s+/) : [];
+    const ids = [v(r, c.did) && `водитель ${v(r, c.did)}`, v(r, c.cid) && `машина ${v(r, c.cid)}`].filter(Boolean).join(', ');
+    return { row: i + 2, callsign: v(r, c.call), fullName: v(r, c.name), phone: v(r, c.phone), group: v(r, c.group), priority: Number(v(r, c.prio)) || 0,
+      carBrand: mm[0] || '', carModel: m ? mm.slice(1).join(' ') : v(r, c.car), carColor: m ? m[3].trim() : '', carPlate: m ? m[4].trim() : '', note: ids ? `Такси Мастер: ${ids}` : '' };
+  }).filter((d) => d.fullName || d.phone);
+}
+function drvImport() {
+  const groups = cat.groups;
+  $('d-form').innerHTML = `<div class="box" style="display:flex;flex-direction:column;gap:10px;border:2px solid var(--g)"><div class="h">${tr('Загрузить водителей из файла', 'Haydovchilarni fayldan yuklash')}</div>
+    <div class="mute" style="line-height:1.5">${tr('Подходит выгрузка справочника «Экипажи» из Такси Мастер (кнопка Excel, файл CSV) со столбцами: Позывной, Водитель, Автомобиль, Группа экипажа, Основной телефон водителя. Сначала показывается, что будет загружено; ничего не записывается, пока вы не нажмёте «Загрузить». Пароли не переносятся: каждому водителю пароль выдаётся в его карточке.', 'Taksi Masterdagi «Ekipajlar» ma’lumotnomasi yuklamasi (Excel tugmasi, CSV fayl) mos keladi. Ustunlar: Позывной, Водитель, Автомобиль, Группа экипажа, Основной телефон водителя. Avval nima yuklanishi ko‘rsatiladi; «Yuklash» bosilmaguncha hech narsa yozilmaydi. Parollar ko‘chirilmaydi: har bir haydovchiga parol uning kartochkasida beriladi.')}</div>
+    <div class="gridf"><label class="f">${tr('Файл', 'Fayl')}<input type="file" id="di-file" accept=".csv,.txt"></label><label class="f">${tr('Группа для тех, чьей группы у нас нет', 'Guruhi bizda yo‘q bo‘lganlar uchun guruh')}<select id="di-group"><option value="">${tr('не загружать таких', 'bundaylarni yuklamaslik')}</option>${groups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></label></div>
+    <div id="di-out"></div>
+    <div style="display:flex;gap:8px"><button class="btn" id="di-go" style="display:none"></button><button class="btn line" id="di-x">${tr('Закрыть', 'Yopish')}</button></div></div>`;
+  $('d-form').scrollIntoView({ behavior: 'smooth' });
+  $('di-x').addEventListener('click', () => ($('d-form').innerHTML = ''));
+  let items = null;
+  const send = (dryRun) => api('drivers-import', 'POST', { serviceId: sid, defaultGroupId: Number($('di-group').value) || undefined, dryRun, items });
+  const check = async () => {
+    if (!items) return;
+    const r = await act(() => send(true)); if (!r) return;
+    $('di-out').innerHTML = `<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin:4px 0 8px"><div>${tr('В файле', 'Faylda')}: <b>${r.total}</b></div><div>${tr('Будет добавлено', 'Qo‘shiladi')}: <b style="color:var(--g)">${r.added}</b>${Object.keys(r.perGroup).length ? ` (${Object.entries(r.perGroup).map(([k, n]) => `${esc(k)}: ${n}`).join(', ')})` : ''}</div><div>${tr('Уже есть', 'Allaqachon bor')}: <b>${r.exists}</b></div><div>${tr('Не пройдут', 'O‘tmaydi')}: <b style="color:${r.problems.length ? 'var(--redd)' : 'inherit'}">${r.problems.length}</b></div></div>` +
+      (r.problems.length ? `<div style="max-height:260px;overflow:auto"><table class="t"><thead><tr><th>${tr('Строка файла', 'Fayl qatori')}</th><th>${tr('Позывной', 'Chaqiruv')}</th><th>${tr('Что не так', 'Muammo')}</th></tr></thead><tbody>${r.problems.map((p) => `<tr><td>${p.row}</td><td>${esc(p.callsign || '')}</td><td>${esc(p.reason)}</td></tr>`).join('')}</tbody></table></div>` : '');
+    const go = $('di-go'); go.style.display = r.added ? '' : 'none'; go.textContent = `${tr('Загрузить', 'Yuklash')}: ${r.added}`;
+  };
+  $('di-group').addEventListener('change', check);
+  $('di-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0]; items = null; $('di-go').style.display = 'none'; $('di-out').innerHTML = ''; if (!file) return;
+    if (file.size > 3e6) return toast(tr('Файл слишком большой для списка водителей', 'Fayl haydovchilar ro‘yxati uchun juda katta'), true);
+    const buf = await file.arrayBuffer(); let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1251').decode(buf); } // Такси Мастер сохраняет в кодировке Windows
+    const rows = parseTable(text.replace(/^\uFEFF/, ''));
+    const list = rows.length > 1 ? driversFromTable(rows) : null;
+    if (!list) return toast(tr('В файле нет столбцов «Водитель» и «Основной телефон водителя»', 'Faylda «Водитель» va «Основной телефон водителя» ustunlari yo‘q'), true);
+    if (!list.length) return toast(tr('В файле не нашлось водителей', 'Faylda haydovchi topilmadi'), true);
+    if (list.length > 2000) return toast(tr('В файле больше 2000 строк: разделите его', 'Faylda 2000 dan ortiq qator: bo‘lib yuklang'), true);
+    items = list; check();
+  });
+  $('di-go').addEventListener('click', async () => {
+    if (!items || !confirm(tr('Загрузить водителей в службу? Пароли им потом выдаются в карточках.', 'Haydovchilar xizmatga yuklansinmi? Parollar keyin kartochkalarda beriladi.'))) return;
+    const r = await act(() => send(false)); if (!r) return;
+    toast(`${tr('Добавлено водителей', 'Qo‘shilgan haydovchilar')}: ${r.added}. ${tr('Выдайте пароли в карточках.', 'Kartochkalarda parol bering.')}`);
+    secDrv($('admain'));
   });
 }
 
@@ -162,7 +239,7 @@ function tariffRead(t) {
   return p;
 }
 function tariffBind(t) {
-  const check = async () => { const r = await api('tariffs-check', 'POST', { params: tariffRead(t), km: Number($('tk-' + t.id).value.replace(',', '.')), waitMin: Number($('tw-' + t.id).value) }).catch(() => null); $('tr-' + t.id).textContent = r ? [[tr('посадка', 'o‘tirish'), r.boarding], [tr('расстояние', 'masofa'), r.distance], [tr('ожидание', 'kutish'), r.waiting]].filter((x) => x[1]).map((x) => `${x[0]} ${num(x[1])}`).join(' + ') + ` = ${sum(r.total)}${r.minimumApplied ? tr(' (минимальная стоимость)', ' (eng kam narx)') : ''}` : tr('проверьте числа', 'raqamlarni tekshiring'); };
+  const check = async () => { const r = await api('tariffs-check', 'POST', { params: tariffRead(t), km: Number($('tk-' + t.id).value.replace(',', '.')), waitMin: Number($('tw-' + t.id).value) }).catch(() => null); if ($('tr-' + t.id)) $('tr-' + t.id).textContent = r ? [[tr('посадка', 'o‘tirish'), r.boarding], [tr('расстояние', 'masofa'), r.distance], [tr('ожидание', 'kutish'), r.waiting]].filter((x) => x[1]).map((x) => `${x[0]} ${num(x[1])}`).join(' + ') + ` = ${sum(r.total)}${r.minimumApplied ? tr(' (минимальная стоимость)', ' (eng kam narx)') : ''}` : tr('проверьте числа', 'raqamlarni tekshiring'); };
   let h; const later = () => { clearTimeout(h); h = setTimeout(check, 350); };
   document.querySelectorAll(`input[data-t="${t.id}"], #tk-${t.id}, #tw-${t.id}`).forEach((i) => i.addEventListener('input', later)); check();
   if (admin) $('ts-' + t.id).addEventListener('click', async () => { if (!confirm(tr('Сохранить тариф? Новые заказы сразу будут считаться по этим числам.', 'Tarif saqlansinmi? Yangi buyurtmalar darhol shu raqamlar bilan hisoblanadi.'))) return; if (await act(() => api('tariffs/' + t.id, 'POST', { params: tariffRead(t) }), tr('Тариф сохранён', 'Tarif saqlandi'))) section('tar'); });
@@ -202,6 +279,7 @@ const RULES = () => [
 ];
 async function secGrp(m) {
   const [groups, tariffs] = await Promise.all([api('groups-full?serviceId=' + sid).catch(() => []), api('tariffs-full?serviceId=' + sid).catch(() => [])]);
+  if (cur !== 'grp') return;
   m.innerHTML = head(tr('Группы экипажей и правила', 'Ekipaj guruhlari va qoidalar')) + `<div class="mute" style="font-size:13px;line-height:1.5;max-width:900px">${tr('Группа — это вид услуги: у неё свой тариф, своя комиссия службы и свои правила раздачи заказов. Оператор выбирает группу в заказе, водитель состоит в группе.', 'Guruh — xizmat turi: uning o‘z tarifi, xizmat komissiyasi va buyurtma tarqatish qoidalari bor. Operator buyurtmada guruhni tanlaydi, haydovchi guruhga biriktiriladi.')}</div>` +
     (admin ? `<div><button class="btn" id="g-new">${tr('+ Новая группа', '+ Yangi guruh')}</button></div>` : '') + '<div id="g-form"></div>' +
     `<div class="box"><div style="overflow-x:auto"><table class="t" style="min-width:820px"><thead><tr><th>${tr('Группа', 'Guruh')}</th><th>${tr('Тариф', 'Tarif')}</th><th class="r">${tr('Комиссия', 'Komissiya')}</th><th class="r">${tr('Радиус, м', 'Radius, m')}</th><th class="r">${tr('Ответ, с', 'Javob, s')}</th><th class="r">${tr('Предложений', 'Takliflar')}</th><th class="r">${tr('Мин. баланс', 'Min. balans')}</th><th class="r">${tr('Водителей', 'Haydovchilar')}</th><th></th></tr></thead><tbody>${groups.map((g) => `<tr><th>${esc(g.name)}</th><td>${esc(g.tariffName)}</td><td class="r">${g.percent}%${g.fixed ? ' + ' + num(g.fixed) : ''}</td><td class="r">${g.dispatch.radius_m}</td><td class="r">${g.dispatch.offer_timeout_s}</td><td class="r">${g.dispatch.max_offers}</td><td class="r">${num(g.dispatch.min_balance)}</td><td class="r">${g.drivers}</td><td class="r">${admin ? `<button class="btn line sm" data-g="${g.id}">${tr('Изменить', 'O‘zgartirish')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
@@ -226,6 +304,7 @@ async function secGrp(m) {
 // ---------- настройки службы и причины отмены ----------
 async function secSet(m) {
   const [s, reasons] = await Promise.all([api('service-settings?serviceId=' + sid).catch(() => ({})), api('cancel-reasons-all?serviceId=' + sid).catch(() => [])]);
+  if (cur !== 'set') return;
   const who = { operator: tr('Оператор', 'Operator'), driver: tr('Водитель', 'Haydovchi'), client: tr('Клиент', 'Mijoz') };
   let center = s.center || null;
   m.innerHTML = head(tr('Настройки службы', 'Xizmat sozlamalari')) + `<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
@@ -250,6 +329,7 @@ async function secSet(m) {
 // ---------- атрибуты ----------
 async function secAtr(m) {
   const list = await api('attributes-all?serviceId=' + sid).catch(() => []);
+  if (cur !== 'atr') return;
   const row = (a) => `<tr data-id="${a.id}" style="${a.active ? '' : 'opacity:.5'}"><th>${esc(a.name)}</th><td><input class="a-uz" value="${esc(a.nameUz || '')}" ${admin ? '' : 'disabled'}></td><td><input class="n a-sum" value="${a.amount || ''}" inputmode="numeric" ${admin ? '' : 'disabled'}></td><td><input class="n a-pct" value="${a.percent || ''}" inputmode="decimal" ${admin ? '' : 'disabled'}></td>
     <td><select class="a-req" ${admin ? '' : 'disabled'}><option value="0" ${a.requiresDriver ? '' : 'selected'}>${tr('доплата: заказ получит любой', 'qo‘shimcha to‘lov: istalgan haydovchi')}</option><option value="1" ${a.requiresDriver ? 'selected' : ''}>${tr('требование: только водитель с этим атрибутом', 'talab: faqat shu atributli haydovchi')}</option></select></td>
     <td><label><input type="checkbox" class="a-act" ${a.active ? 'checked' : ''} ${admin ? '' : 'disabled'}> ${tr('действует', 'amalda')}</label></td><td class="r">${admin ? `<button class="btn line sm a-save">${tr('Сохранить', 'Saqlash')}</button>` : ''}</td></tr>`;
@@ -267,6 +347,7 @@ async function secCli(m) {
   const cats = [['normal', tr('обычный', 'oddiy')], ['white', tr('белый', 'oq')], ['grey', tr('серый', 'kulrang')], ['black', tr('чёрный: заказы не принимаются', 'qora: buyurtma olinmaydi')]];
   const load = async () => {
     const list = await api(`clients?serviceId=${sid}&q=${encodeURIComponent($('c-q').value)}`).catch(() => []);
+    if (!$('c-body')) return;
     $('c-body').innerHTML = list.map((c) => `<tr data-id="${c.id}"><th>${esc(c.phone)}</th><td><input class="c-name" value="${esc(c.name || '')}"></td><td><select class="c-cat">${cats.map((k) => `<option value="${k[0]}" ${k[0] === c.category ? 'selected' : ''}>${k[1]}</option>`).join('')}</select></td><td><input class="c-note" value="${esc(c.note || '')}"></td><td class="r">${c.done} / ${c.orders}</td><td class="r">${num(c.spent) || 0}</td><td>${c.lastAt ? dm(c.lastAt) : ''}</td><td><button class="btn line sm c-save">${tr('Сохранить', 'Saqlash')}</button></td></tr>`).join('') || `<tr><td colspan="8" class="mute">${tr('Клиентов нет: они появляются с первым заказом.', 'Mijoz yo‘q: ular birinchi buyurtma bilan paydo bo‘ladi.')}</td></tr>`;
     document.querySelectorAll('.c-save').forEach((b) => b.addEventListener('click', () => { const r = b.closest('tr'); act(() => api('clients/' + r.dataset.id, 'POST', { name: r.querySelector('.c-name').value, category: r.querySelector('.c-cat').value, note: r.querySelector('.c-note').value }), tr('Сохранено', 'Saqlandi')); }));
   };
@@ -285,6 +366,7 @@ async function secPlc(m) {
   plcPick = null; plcMap = makeMap('pmap', (p) => { plcPick = p; if (plcMark) plcMap.removeLayer(plcMark); plcMark = L.marker([p.lat, p.lon], { icon: mkIcon('a') }).addTo(plcMap); $('p-pt').innerHTML = `<b style="color:var(--g)">${tr('Точка поставлена', 'Nuqta qo‘yildi')}</b>`; });
   const load = async () => {
     const list = await api(`places?serviceId=${sid}&all=1&q=${encodeURIComponent($('p-q').value)}`).catch(() => []);
+    if (!$('p-body')) return;
     $('p-n').textContent = `${list.length} · ${tr('с точкой', 'nuqtali')} ${list.filter((p) => p.lat != null).length}`;
     $('p-body').innerHTML = list.map((p) => `<tr class="row" data-id="${p.id}"><th>${esc(p.name)}${p.alias ? `<div class="mute">${esc(p.alias)}</div>` : ''}</th><td>${p.lat != null ? `<span class="pill go">${tr('есть', 'bor')}</span>` : `<span class="pill">${tr('нет', 'yo‘q')}</span>`}</td><td class="r">${p.uses}</td><td class="r">${admin ? `<button class="btn red sm" data-del="${p.id}">×</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="4" class="mute">${tr('Адресов пока нет.', 'Hali manzil yo‘q.')}</td></tr>`;
     document.querySelectorAll('#p-body tr.row').forEach((r) => r.addEventListener('click', (e) => { if (e.target.dataset.del) return; const p = list.find((x) => x.id === Number(r.dataset.id)); $('p-name').value = p.name; $('p-alias').value = p.alias || ''; plcPick = null; if (plcMark) { plcMap.removeLayer(plcMark); plcMark = null; } if (p.lat != null && plcMap) { plcMark = L.marker([p.lat, p.lon], { icon: mkIcon('a') }).addTo(plcMap); plcMap.setView([p.lat, p.lon], 16); } $('p-pt').textContent = tr('Нажмите на карте, чтобы поставить или поправить точку', 'Nuqtani qo‘yish yoki to‘g‘rilash uchun xaritani bosing'); }));
@@ -308,6 +390,7 @@ async function secPlc(m) {
 async function secStf(m) {
   if (!admin) { m.innerHTML = head(tr('Операторы и роли', 'Operatorlar va rollar')) + onlyAdmin(); return; }
   const st = await api('staff').catch(() => []);
+  if (cur !== 'stf') return;
   const roles = { admin: tr('Администратор', 'Administrator'), operator: tr('Оператор', 'Operator'), partner: tr('Партнёр', 'Hamkor') };
   m.innerHTML = head(tr('Операторы и роли', 'Operatorlar va rollar')) + `<div class="box" style="display:flex;flex-direction:column;gap:10px"><div class="h">${tr('Новый сотрудник', 'Yangi xodim')}</div><div class="gridf">${f(tr('Логин', 'Login'), 's-login', '', 'autocapitalize="off"')}${f(tr('Имя', 'Ism'), 's-name')}<label class="f">${tr('Роль', 'Rol')}<select id="s-role"><option value="operator">${tr('Оператор: принимает заказы', 'Operator: buyurtma qabul qiladi')}</option><option value="partner">${tr('Партнёр: только смотрит свою службу', 'Hamkor: faqat o‘z xizmatini ko‘radi')}</option><option value="admin">${tr('Администратор: всё', 'Administrator: hammasi')}</option></select></label>${f(tr('Пароль (от 8 символов)', 'Parol (8 belgidan)'), 's-pass', '', 'autocomplete="off"')}</div><div><button class="btn" id="s-go">${tr('Завести сотрудника', 'Xodim qo‘shish')}</button></div></div>
     <div class="box"><table class="t"><thead><tr><th>${tr('Логин', 'Login')}</th><th>${tr('Имя', 'Ism')}</th><th>${tr('Роль', 'Rol')}</th><th>${tr('Состояние', 'Holat')}</th><th></th></tr></thead><tbody>${st.map((x) => `<tr><th>${esc(x.login)}</th><td>${esc(x.full_name)}</td><td>${roles[x.role] || esc(x.role)}</td><td><span class="pill ${x.active ? 'go' : 'bad'}">${x.active ? tr('работает', 'ishlaydi') : tr('отключён', 'o‘chirilgan')}</span></td><td class="r" style="white-space:nowrap"><button class="btn line sm" data-spw="${x.id}">${tr('Новый пароль', 'Yangi parol')}</button> ${x.id === me.id ? '' : `<button class="btn ${x.active ? 'red' : 'line'} sm" data-sact="${x.id}" data-on="${x.active ? 0 : 1}">${x.active ? tr('Отключить', 'O‘chirish') : tr('Включить', 'Yoqish')}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
@@ -319,7 +402,7 @@ async function secStf(m) {
 // ---------- отчёты ----------
 function secRep(m) {
   m.innerHTML = head(tr('Отчёт по водителям за день', 'Haydovchilar bo‘yicha kunlik hisobot')) + dateBar('rd') + `<div class="box"><div style="overflow-x:auto"><table class="t" style="min-width:680px"><thead><tr><th>${tr('Позывной', 'Chaqiruv')}</th><th>${tr('Водитель', 'Haydovchi')}</th><th class="r">${tr('Часов на линии', 'Liniyada soat')}</th><th class="r">${tr('Выполнил', 'Bajardi')}</th><th class="r">${tr('Оборот', 'Aylanma')}</th><th class="r">${tr('Предложено', 'Taklif')}</th><th class="r">${tr('Принял', 'Qabul')}</th><th class="r">${tr('Отказался', 'Rad')}</th><th class="r">${tr('Пропустил', 'O‘tkazdi')}</th></tr></thead><tbody id="repBody"></tbody></table></div></div>`;
-  const load = async () => { const d = await api(`reports/drivers?serviceId=${sid}&date=${$('rd').value}`).catch((e) => (toast(e.message, true), null)); if (!d) return; $('repBody').innerHTML = d.drivers.map((r) => `<tr><th>${esc(r.callsign || '')}</th><td>${esc(r.name)}</td><td class="r">${String(r.onlineHours).replace('.', ',')}</td><td class="r">${r.done}</td><td class="r">${num(r.total) || 0}</td><td class="r">${r.offered}</td><td class="r">${r.accepted}</td><td class="r">${r.refused}</td><td class="r">${r.missed}</td></tr>`).join('') || `<tr><td colspan="9" class="mute">${tr('Нет данных.', 'Ma’lumot yo‘q.')}</td></tr>`; };
+  const load = async () => { const d = await api(`reports/drivers?serviceId=${sid}&date=${$('rd').value}`).catch((e) => (toast(e.message, true), null)); if (!d || !$('repBody')) return; $('repBody').innerHTML = d.drivers.map((r) => `<tr><th>${esc(r.callsign || '')}</th><td>${esc(r.name)}</td><td class="r">${String(r.onlineHours).replace('.', ',')}</td><td class="r">${r.done}</td><td class="r">${num(r.total) || 0}</td><td class="r">${r.offered}</td><td class="r">${r.accepted}</td><td class="r">${r.refused}</td><td class="r">${r.missed}</td></tr>`).join('') || `<tr><td colspan="9" class="mute">${tr('Нет данных.', 'Ma’lumot yo‘q.')}</td></tr>`; };
   $('rd-go').addEventListener('click', load); load();
 }
 
@@ -327,6 +410,7 @@ function secRep(m) {
 async function secLog(m) {
   if (!admin) { m.innerHTML = head(tr('Журнал действий', 'Amallar jurnali')) + onlyAdmin(); return; }
   const a = await api('audit?limit=300').catch(() => []);
+  if (cur !== 'log') return;
   const ACT = { tariff_boundary: tr('Черта города', 'Shahar chegarasi'), order_cancel: tr('Отмена заказа', 'Buyurtmani bekor qilish'), order_review_done: tr('Заказ проверен', 'Buyurtma tekshirildi'), order_edit: tr('Правка заказа', 'Buyurtma tahriri'), group_save: tr('Правка группы', 'Guruh tahriri'), tariff_create: tr('Новый тариф', 'Yangi tarif'), settings_save: tr('Настройки службы', 'Xizmat sozlamalari'), order_assign: tr('Ручное назначение', 'Qo‘lda tayinlash'), balance_topup: tr('Пополнение баланса', 'Balans to‘ldirish'), balance_payout: tr('Выплата', 'To‘lov'), balance_fine: tr('Штраф', 'Jarima'), balance_bonus: tr('Премия', 'Mukofot'), balance_manual: tr('Ручная правка баланса', 'Balansni qo‘lda tuzatish'), driver_groups: tr('Группы водителя', 'Haydovchi guruhlari'), tariff_save: tr('Изменение тарифа', 'Tarif o‘zgarishi'), payment_confirmed: tr('Оплата картой подтверждена', 'Karta to‘lovi tasdiqlandi'), driver_create: tr('Новый водитель', 'Yangi haydovchi'), driver_update: tr('Правка карточки водителя', 'Haydovchi kartochkasi tahriri'), attribute_save: tr('Правка атрибута', 'Atribut tahriri'), client_save: tr('Правка клиента', 'Mijoz tahriri'), places_import: tr('Загрузка адресов', 'Manzillar yuklandi'), staff_save: tr('Правка сотрудника', 'Xodim tahriri') };
   const ENT = { order: tr('заказ', 'buyurtma'), driver: tr('водитель', 'haydovchi'), tariff: tr('тариф', 'tarif'), client: tr('клиент', 'mijoz'), staff: tr('сотрудник', 'xodim'), attribute: tr('атрибут', 'atribut'), place: tr('адреса', 'manzillar') };
   m.innerHTML = head(tr('Журнал действий', 'Amallar jurnali')) + `<div class="box"><div style="overflow-x:auto"><table class="t" style="min-width:560px"><thead><tr><th>${tr('Когда', 'Qachon')}</th><th>${tr('Кто', 'Kim')}</th><th>${tr('Действие', 'Amal')}</th><th>${tr('Над чем', 'Nima ustida')}</th><th>${tr('Подробности', 'Tafsilot')}</th></tr></thead><tbody>${a.map((r) => `<tr><th>${dm(r.at)}</th><td>${r.actorKind === 'staff' ? tr('сотрудник ', 'xodim ') + r.actorId : r.actorKind === 'system' ? tr('система', 'tizim') : esc(r.actorKind)}</td><td>${ACT[r.action] || esc(r.action)}</td><td>${ENT[r.entity] || esc(r.entity)} ${r.entityId ?? ''}</td><td class="mute">${esc(r.action === 'tariff_save' ? tr('прежние и новые числа сохранены', 'eski va yangi raqamlar saqlangan') : Object.entries(r.details || {}).map(([k, v]) => k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(', '))}</td></tr>`).join('') || `<tr><td colspan="5" class="mute">${tr('Записей пока нет.', 'Hali yozuv yo‘q.')}</td></tr>`}</tbody></table></div></div>`;
