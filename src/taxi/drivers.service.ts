@@ -95,21 +95,43 @@ export class DriversService {
     return r.service_id;
   }
 
-  /** Водители службы для карты и панели оператора. */
+  /**
+   * Водители службы для карты и окон оператора: кто чем занят и с какого времени.
+   * mode: offline (не на линии), break (перерыв), free (свободен), offered (заказ предложен, ещё не принят),
+   * to_client (едет к клиенту), waiting (ждёт клиента), with_client (везёт). since: когда это началось.
+   */
   async list(serviceId: number) {
     const rows = (
       await this.db.query(
-        `SELECT id, full_name, callsign, car, group_id, online, on_break, busy_order_id, lat, lon, seen_at, balance, priority
-         FROM drivers WHERE service_id=$1 AND active ORDER BY callsign NULLS LAST, id`,
+        `SELECT d.id, d.full_name, d.callsign, d.car, d.car_color, d.car_plate, d.phone, d.group_id, d.online, d.on_break, d.busy_order_id,
+                d.lat, d.lon, d.seen_at, d.balance, d.priority, o.state AS order_state, s.started_at AS session_from,
+                CASE WHEN NOT d.online THEN d.seen_at
+                     WHEN o.state IN ('in_trip', 'payment') THEN o.started_at
+                     WHEN o.state = 'arrived' THEN o.arrived_at
+                     WHEN o.state = 'assigned' THEN o.assigned_at
+                     WHEN d.busy_order_id IS NOT NULL THEN (SELECT max(e.at) FROM order_events e WHERE e.order_id = d.busy_order_id)
+                     ELSE GREATEST(s.started_at, (SELECT max(x.finished_at) FROM orders x WHERE x.driver_id = d.id AND x.finished_at >= s.started_at)) END AS since,
+                (SELECT p.speed_kmh FROM driver_positions p WHERE p.driver_id = d.id AND p.at > now() - interval '90 seconds' ORDER BY p.at DESC LIMIT 1) AS speed
+         FROM drivers d
+         LEFT JOIN orders o ON o.id = d.busy_order_id
+         LEFT JOIN driver_sessions s ON s.driver_id = d.id AND s.ended_at IS NULL
+         WHERE d.service_id=$1 AND d.active ORDER BY d.callsign NULLS LAST, d.id`,
         [serviceId],
       )
     ).rows;
-    return rows.map((d) => ({
-      id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, groupId: d.group_id,
-      status: !d.online ? 'offline' : d.on_break ? 'break' : d.busy_order_id != null ? 'busy' : 'free',
-      orderId: d.busy_order_id == null ? null : Number(d.busy_order_id),
-      lat: d.lat, lon: d.lon, seenAt: d.seen_at, balance: Number(d.balance), priority: d.priority,
-    }));
+    return rows.map((d) => {
+      const busy = d.busy_order_id != null;
+      const mode = !d.online ? 'offline' : d.on_break ? 'break' : !busy ? 'free'
+        : d.order_state === 'in_trip' || d.order_state === 'payment' ? 'with_client' : d.order_state === 'arrived' ? 'waiting' : d.order_state === 'assigned' ? 'to_client' : 'offered';
+      return {
+        id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, carColor: d.car_color, carPlate: d.car_plate, phone: d.phone, groupId: d.group_id,
+        status: !d.online ? 'offline' : d.on_break ? 'break' : busy ? 'busy' : 'free',
+        mode, since: d.since, sessionFrom: d.session_from,
+        orderId: busy ? Number(d.busy_order_id) : null,
+        lat: d.lat, lon: d.lon, seenAt: d.seen_at, speedKmh: d.speed == null ? null : Number(d.speed),
+        balance: Number(d.balance), priority: d.priority,
+      };
+    });
   }
 
   /**

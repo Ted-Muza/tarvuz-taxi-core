@@ -407,7 +407,9 @@ describeDb('заказы на базе данных', () => {
   it('день водителя: часы на линии, километры свободным, к клиенту и с клиентом, скорость, принятые и пропущенные заказы, маршрут', async () => {
     const now = Math.floor(Date.now() / 1000);
     const tashkentDay = (t: number) => new Date((t + 5 * 3600) * 1000).toISOString().slice(0, 10);
-    if (tashkentDay(now - 1800) !== tashkentDay(now)) return; // первые полчаса суток по Ташкенту: день ещё не набрал данных
+    // первые полчаса суток по Ташкенту «сегодня» ещё не набрало данных: тогда тот же отчёт берётся за последний час
+    const young = tashkentDay(now - 1800) !== tashkentDay(now);
+    const lastHour = { from: new Date((now - 3600) * 1000).toISOString(), to: new Date((now + 60) * 1000).toISOString() };
     await db.query(`UPDATE driver_sessions SET started_at = now() - interval '30 minutes' WHERE driver_id=$1`, [near]);
     await db.query('DELETE FROM driver_positions WHERE driver_id=$1', [near]);
     const step = (i: number) => A.lat + (i * 100) / 111195;
@@ -427,17 +429,74 @@ describeDb('заказы на базе данных', () => {
     await orders.expireOffers();
     await orders.refuse(o2.id, far); // а следующий водитель отказался
 
-    const r = await reports.driverDay(near);
+    const r = young ? await reports.driverDay(near, undefined, lastHour) : await reports.driverDay(near);
     expect(r.online.hours).toBe(0.5);
     expect(r.orders).toEqual({ offered: 2, accepted: 1, refused: 0, missed: 1, done: 1, noShow: 0, acceptedPercent: 50 });
     expect(r.money).toEqual({ total: 14500, commission: 1450, tax: 0 });
     expect(r.distanceKm).toEqual({ total: 4.3, withClient: 3, toClient: 0.4, free: 0.9 });
     expect(r.timeMin).toEqual({ withClient: 5, toClient: 1, waiting: 0, free: 2 });
     expect(r.speedKmh).toMatchObject({ max: 36, avgMoving: 36, over90Points: 0 });
+    // в движении и стоя: все записанные участки шли на 36 км/ч, стоянок в записи нет
+    // а из получаса на линии записано только семь минут: остальное время точек не было (в записи это «нет данных»)
+    expect(r.movingMin).toEqual({ moving: 7, standing: 0, km: 4.3, noData: 23 });
+    expect(r.online.minutes).toBe(30);
+    // заказы дня для списка трекинга: выполненный и пропущенный (он ушёл дальше, у этого водителя не числится)
+    expect(r.trips).toHaveLength(1);
+    expect(r.trips[0]).toMatchObject({ id: o.id, state: 'done', pickup: 'Больница', destination: 'Ачамайли катеж', total: 14500 });
+    expect(r.trips[0].startedAt).toBeTruthy();
     expect(r.route).toHaveLength(10 + 5 + 61);
     expect(r.route[0].mode).toBe('free');
     expect(r.route[r.route.length - 1]).toMatchObject({ mode: 'with_client', orderId: o.id });
+    // обрывы связи помечены: между свободной ездой и дорогой к клиенту точек не было почти четыре минуты
+    expect(r.route.filter((x) => x.gap).map((x) => x.mode)).toEqual(['to_client', 'with_client']);
+    expect(r.route[10]).toMatchObject({ mode: 'to_client', gap: true });
     expect((await reports.driverDay(far)).orders).toMatchObject({ offered: 1, refused: 1, missed: 0 });
+    // тот же отчёт за произвольный отрезок (ночная смена идёт через полночь): последний час
+    const hour = await reports.driverDay(near, undefined, lastHour);
+    expect(hour.date).toBeNull();
+    expect(hour.distanceKm).toEqual(r.distanceKm);
+    expect(hour.orders).toEqual(r.orders);
+    expect(hour.route).toHaveLength(r.route.length);
+    // отрезок до поездки с клиентом: только свободная езда
+    const early = await reports.driverDay(near, undefined, { from: new Date((now - 1000) * 1000).toISOString(), to: new Date((now - 700) * 1000).toISOString() });
+    expect(early.distanceKm).toEqual({ total: 0.9, withClient: 0, toClient: 0, free: 0.9 });
+    await expect(reports.driverDay(near, undefined, { from: 'вчера' })).rejects.toThrow(/период/);
+    await expect(reports.driverDay(near, undefined, { from: new Date(Date.now() - 5 * 86400e3).toISOString() })).rejects.toThrow(/трёх суток/);
+  });
+
+  it('положение экипажей: кто чем занят и с какого времени', async () => {
+    const off = await addDriver('+998900000303', 300, false);
+    const byId = async () => new Map((await drivers.list(serviceId)).map((d) => [d.id, d]));
+    let l = await byId();
+    expect(l.get(off)).toMatchObject({ status: 'offline', mode: 'offline', orderId: null, phone: '+998900000303' });
+    expect(l.get(near)).toMatchObject({ status: 'free', mode: 'free', orderId: null });
+    // свободен с выхода на линию
+    const session = (await db.query('SELECT started_at FROM driver_sessions WHERE driver_id=$1 AND ended_at IS NULL', [near])).rows[0].started_at;
+    expect(new Date(l.get(near)!.since).getTime()).toBe(new Date(session).getTime());
+    expect(new Date(l.get(near)!.sessionFrom).getTime()).toBe(new Date(session).getTime());
+
+    const o = await order();
+    l = await byId();
+    expect(l.get(near)).toMatchObject({ status: 'busy', mode: 'offered', orderId: o.id }); // предложен, ещё не принят
+    await orders.accept(o.id, near);
+    expect((await byId()).get(near)).toMatchObject({ mode: 'to_client', orderId: o.id });
+    await orders.arrived(o.id, near);
+    expect((await byId()).get(near)).toMatchObject({ mode: 'waiting' });
+    await orders.start(o.id, near);
+    l = await byId();
+    expect(l.get(near)).toMatchObject({ mode: 'with_client', status: 'busy' });
+    const started = (await db.query('SELECT started_at FROM orders WHERE id=$1', [o.id])).rows[0].started_at;
+    expect(new Date(l.get(near)!.since).getTime()).toBe(new Date(started).getTime()); // везёт клиента с момента посадки
+    await orders.finish(o.id, near, { fixes: track(2) });
+    l = await byId();
+    expect(l.get(near)).toMatchObject({ mode: 'free', orderId: null });
+    const finished = (await db.query('SELECT finished_at FROM orders WHERE id=$1', [o.id])).rows[0].finished_at;
+    expect(new Date(l.get(near)!.since).getTime()).toBe(new Date(finished).getTime()); // свободен с конца заказа, а не с начала смены
+    // скорость показывается по последним точкам (история пишется только вперёд по времени)
+    const now = Math.floor(Date.now() / 1000);
+    await drivers.position(far, A.lat, A.lon, now + 10);
+    await drivers.position(far, A.lat + 100 / 111195, A.lon, now + 20);
+    expect((await byId()).get(far)!.speedKmh).toBe(36);
   });
 
   it('водитель без связи 30 минут снимается с линии, смена закрывается временем последней связи', async () => {

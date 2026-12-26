@@ -105,8 +105,10 @@ export class PanelController {
   /** Последние заказы службы, в том числе завершённые. */
   @Roles('operator', 'partner')
   @Get('orders-recent')
-  recent(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
-    return this.orders.recent(this.service(who, serviceId));
+  recent(@Who() who: Principal, @Query('serviceId') serviceId?: string, @Query('limit') limit?: string) {
+    // limit: сколько завершённых показывать (все заказы в работе приходят всегда); окно заказов оператора просит 200
+    const n = Number(limit);
+    return this.orders.recent(this.service(who, serviceId), Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined);
   }
 
   /** Завести водителя: только администратор. Пароль выдаёт администратор, водитель потом может его сменить. */

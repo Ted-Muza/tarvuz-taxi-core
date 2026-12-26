@@ -55,18 +55,34 @@ if (!app.requestSingleInstanceLock()) {
         { label: 'Правка', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
       ]),
     );
-    // внутри программы открывается только свой сервер; любая другая ссылка уходит в обычный браузер
-    win.webContents.setWindowOpenHandler(({ url: to }) => {
-      if (to.startsWith(origin)) return { action: 'allow' };
-      shell.openExternal(to);
-      return { action: 'deny' };
-    });
-    win.webContents.on('will-navigate', (e, to) => {
-      if (!to.startsWith(origin) && !to.startsWith('file:')) {
-        e.preventDefault();
-        shell.openExternal(to);
-      }
-    });
+    // Внутри программы открывается только свой сервер; любая другая ссылка уходит в обычный браузер.
+    // Правило одно для всех окон программы: и для главного, и для окон, вынесенных из него на второй монитор
+    // («Положение экипажей», «Трекинг экипажа» и другие), и для окон, открытых уже из них.
+    const mine = (to) => to === origin || to.startsWith(origin + '/');
+    /** Чужая ссылка открывается в обычном браузере, и только если это адрес сайта (не файл и не команда другой программе). */
+    const outside = (to) => {
+      if (/^https?:\/\//i.test(to)) shell.openExternal(to);
+    };
+    const guard = (contents) => {
+      contents.setWindowOpenHandler(({ url: to }) => {
+        if (mine(to)) {
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: '#EEF2EF', minWidth: 520, minHeight: 360, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } },
+          };
+        }
+        outside(to);
+        return { action: 'deny' };
+      });
+      contents.on('will-navigate', (e, to) => {
+        if (!mine(to) && !to.startsWith('file:')) {
+          e.preventDefault();
+          outside(to);
+        }
+      });
+    };
+    guard(win.webContents);
+    app.on('web-contents-created', (_e, contents) => guard(contents));
     // нет связи с сервером: показываем понятную страницу и пробуем снова каждые 5 секунд
     let retry = null;
     win.webContents.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
@@ -75,7 +91,11 @@ if (!app.requestSingleInstanceLock()) {
       clearTimeout(retry);
       retry = setTimeout(() => win.loadURL(url), 5000);
     });
-    win.on('closed', () => clearTimeout(retry));
+    win.on('closed', () => {
+      clearTimeout(retry);
+      // главное окно закрыли: вынесенные окна закрываются вместе с ним, программа не остаётся висеть
+      for (const w of BrowserWindow.getAllWindows()) w.close();
+    });
     win.loadURL(url);
   });
 

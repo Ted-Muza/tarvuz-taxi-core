@@ -10,6 +10,8 @@ const MODES = ['free', 'to_client', 'waiting', 'with_client'] as const;
 type Mode = (typeof MODES)[number];
 /** Списания хранятся с минусом, в отчётах показываются положительным числом (и никогда «−0»). */
 const neg = (v: number | undefined) => (v ? -v : 0);
+/** Обрыв связи: если между соседними точками водителя прошло больше двух минут, этот участок не считается ни ездой, ни стоянкой. */
+const GAP_S = 120;
 
 /** Отчёты для владельца и бухгалтера. Сутки считаются по времени Ташкента. */
 @Injectable()
@@ -115,14 +117,28 @@ export class ReportsService {
   /**
    * День водителя: сколько был на линии, сколько проехал с клиентом, к клиенту и свободным, с какой скоростью,
    * сколько заказов ему предложили и что он с ними сделал, и сам маршрут за день для карты.
+   * Период: сутки по Ташкенту (day) или любой отрезок не длиннее трёх суток (range) — ночная смена идёт через полночь.
    */
-  async driverDay(driverId: number, day?: string) {
-    const d = this.date(day);
+  async driverDay(driverId: number, day?: string, range?: { from?: string; to?: string }) {
+    let d: string | null = null;
+    let fromTs: Date;
+    let toTs: Date;
+    if (range?.from || range?.to) {
+      fromTs = new Date(range.from ?? '');
+      toTs = range.to ? new Date(range.to) : new Date();
+      if (Number.isNaN(fromTs.getTime()) || Number.isNaN(toTs.getTime()) || toTs.getTime() <= fromTs.getTime()) throw new BadRequestException('период: from и to в виде 2026-12-26T20:00:00+05:00, to позже from');
+      if (toTs.getTime() - fromTs.getTime() > 3 * 86400e3) throw new BadRequestException('период не длиннее трёх суток');
+    } else {
+      d = this.date(day);
+      fromTs = new Date(`${d}T00:00:00+05:00`);
+      toTs = new Date(fromTs.getTime() + 86400e3);
+    }
+    const period = [driverId, fromTs.toISOString(), toTs.toISOString()];
     const sessions = (
       await this.db.query(
-        `SELECT GREATEST(started_at, ${FROM}) AS f, LEAST(COALESCE(ended_at, now()), ${TO}) AS t, ended_at IS NULL AS open, end_reason
-         FROM driver_sessions WHERE driver_id=$1 AND started_at < ${TO} AND COALESCE(ended_at, now()) > ${FROM} ORDER BY started_at`,
-        [driverId, d],
+        `SELECT GREATEST(started_at, $2::timestamptz) AS f, LEAST(COALESCE(ended_at, now()), $3::timestamptz) AS t, ended_at IS NULL AS open, end_reason
+         FROM driver_sessions WHERE driver_id=$1 AND started_at < $3::timestamptz AND COALESCE(ended_at, now()) > $2::timestamptz ORDER BY started_at`,
+        period,
       )
     ).rows;
     const onlineS = sessions.reduce((sum, r) => sum + Math.max(0, (new Date(r.t).getTime() - new Date(r.f).getTime()) / 1000), 0);
@@ -132,26 +148,26 @@ export class ReportsService {
                 count(*) FILTER (WHERE to_state = 'assigned' AND actor = 'driver') AS accepted,
                 count(*) FILTER (WHERE to_state = 'searching' AND actor = 'driver') AS refused,
                 count(*) FILTER (WHERE to_state = 'searching' AND actor = 'system') AS missed
-         FROM order_events WHERE driver_id=$1 AND at >= ${FROM} AND at < ${TO}`,
-        [driverId, d],
+         FROM order_events WHERE driver_id=$1 AND at >= $2::timestamptz AND at < $3::timestamptz`,
+        period,
       )
     ).rows[0];
     const ord = (
       await this.db.query(
         `SELECT count(*) FILTER (WHERE state = 'done') AS done, count(*) FILTER (WHERE state = 'no_show') AS no_show,
                 COALESCE(sum(total) FILTER (WHERE state = 'done'), 0) AS total
-         FROM orders WHERE driver_id=$1 AND finished_at >= ${FROM} AND finished_at < ${TO}`,
-        [driverId, d],
+         FROM orders WHERE driver_id=$1 AND finished_at >= $2::timestamptz AND finished_at < $3::timestamptz`,
+        period,
       )
     ).rows[0];
-    const led = (await this.db.query(`SELECT kind, COALESCE(sum(amount), 0) AS amount FROM driver_ledger WHERE driver_id=$1 AND at >= ${FROM} AND at < ${TO} GROUP BY kind`, [driverId, d])).rows;
+    const led = (await this.db.query(`SELECT kind, COALESCE(sum(amount), 0) AS amount FROM driver_ledger WHERE driver_id=$1 AND at >= $2::timestamptz AND at < $3::timestamptz GROUP BY kind`, period)).rows;
     const ledger: Record<string, number> = {};
     for (const r of led) ledger[r.kind] = Number(r.amount);
     const pts = (
       await this.db.query(
         `SELECT extract(epoch FROM at) AS t, lat, lon, speed_kmh, mode, order_id FROM driver_positions
-         WHERE driver_id=$1 AND at >= ${FROM} AND at < ${TO} ORDER BY at`,
-        [driverId, d],
+         WHERE driver_id=$1 AND at >= $2::timestamptz AND at < $3::timestamptz ORDER BY at`,
+        period,
       )
     ).rows.map((r) => ({ t: Number(r.t), lat: r.lat as number, lon: r.lon as number, speed: r.speed_kmh == null ? null : Number(r.speed_kmh), mode: r.mode as Mode, orderId: r.order_id == null ? null : Number(r.order_id) }));
 
@@ -166,7 +182,7 @@ export class ReportsService {
       const a = pts[i - 1];
       const b = pts[i];
       const dt = b.t - a.t;
-      if (dt <= 0 || dt > 120 || b.speed == null) continue;
+      if (dt <= 0 || dt > GAP_S || b.speed == null) continue;
       const dist = haversineM(a.lat, a.lon, b.lat, b.lon) / 1000;
       km[b.mode] += dist;
       sec[b.mode] += dt;
@@ -177,13 +193,31 @@ export class ReportsService {
       if (b.speed > maxSpeed) maxSpeed = b.speed;
       if (b.speed > 90) over90++;
     }
+    // заказы водителя за этот день: для списка под картой трекинга (когда принял, когда сел клиент, когда закончил)
+    const trips = (
+      await this.db.query(
+        `SELECT id, state, source, pickup_text, dest_text, total, created_at, assigned_at, arrived_at, started_at, finished_at
+         FROM orders WHERE driver_id=$1 AND COALESCE(assigned_at, created_at) < $3::timestamptz AND COALESCE(finished_at, now()) >= $2::timestamptz
+         ORDER BY COALESCE(assigned_at, created_at)`,
+        period,
+      )
+    ).rows;
     const r1 = (v: number) => Math.round(v * 10) / 10;
+    // На карту уходит не больше ~1500 точек, но так, чтобы картина не врала: остаются края каждого занятия
+    // (свободен, к клиенту, ждёт, везёт), края каждого заказа и оба края каждого обрыва связи.
     const step = Math.max(1, Math.ceil(pts.length / 1500));
+    const differs = (a: { mode: Mode; orderId: number | null }, b: { mode: Mode; orderId: number | null }) => a.mode !== b.mode || a.orderId !== b.orderId;
+    const gapBefore = (i: number) => i > 0 && pts[i].t - pts[i - 1].t > GAP_S;
+    const kept = (i: number) =>
+      i % step === 0 || i === pts.length - 1 || gapBefore(i) || gapBefore(i + 1 < pts.length ? i + 1 : 0) || differs(pts[i], pts[i - 1] ?? pts[i]) || differs(pts[i], pts[i + 1] ?? pts[i]);
+    const recordedS = sec.free + sec.to_client + sec.waiting + sec.with_client;
     const offered = Number(ev.offered);
     return {
       driverId,
       date: d,
-      online: { hours: r1(onlineS / 3600), sessions: sessions.map((r) => ({ from: r.f, to: r.t, open: r.open, endReason: r.end_reason })) },
+      from: fromTs.toISOString(),
+      to: toTs.toISOString(),
+      online: { hours: r1(onlineS / 3600), minutes: Math.round(onlineS / 60), sessions: sessions.map((r) => ({ from: r.f, to: r.t, open: r.open, endReason: r.end_reason })) },
       orders: {
         offered,
         accepted: Number(ev.accepted),
@@ -197,7 +231,17 @@ export class ReportsService {
       distanceKm: { total: r1(km.free + km.to_client + km.waiting + km.with_client), withClient: r1(km.with_client), toClient: r1(km.to_client), free: r1(km.free + km.waiting) },
       timeMin: { withClient: Math.round(sec.with_client / 60), toClient: Math.round(sec.to_client / 60), waiting: Math.round(sec.waiting / 60), free: Math.round(sec.free / 60) },
       speedKmh: { max: r1(maxSpeed), avgMoving: movingS ? r1(movingKm / (movingS / 3600)) : 0, over90Points: over90 },
-      route: pts.filter((_, i) => i % step === 0 || i === pts.length - 1).map((p) => ({ t: Math.round(p.t), lat: p.lat, lon: p.lon, speedKmh: p.speed, mode: p.mode, orderId: p.orderId })),
+      // в движении (быстрее 5 км/ч) и стоя, по записанным точкам; разрывы связи не входят ни туда, ни туда.
+      // noData: сколько минут смены не записано вовсе (нет связи, телефон выключен, приложение закрыто)
+      movingMin: { moving: Math.round(movingS / 60), standing: Math.round((recordedS - movingS) / 60), km: r1(movingKm), noData: Math.max(0, Math.round((onlineS - recordedS) / 60)) },
+      trips: trips.map((t) => ({
+        id: Number(t.id), state: t.state as string, source: t.source as string, pickup: t.pickup_text as string, destination: (t.dest_text as string) ?? null,
+        total: t.total == null ? null : Number(t.total), createdAt: t.created_at, assignedAt: t.assigned_at, arrivedAt: t.arrived_at, startedAt: t.started_at, finishedAt: t.finished_at,
+      })),
+      // gap: перед этой точкой был обрыв связи (дольше двух минут без точек), линию на карте здесь надо разорвать
+      route: pts
+        .map((p, i) => ({ t: Math.round(p.t), lat: p.lat, lon: p.lon, speedKmh: p.speed, mode: p.mode, orderId: p.orderId, gap: gapBefore(i) }))
+        .filter((_, i) => kept(i)),
     };
   }
 

@@ -18,6 +18,8 @@ const CLS = { searching: 'bad', new: 'bad', arrived: 'go', in_trip: 'go', done: 
 const distM = (a, b) => { const r = Math.PI / 180, R = 6371008.8, x = (b.lat - a.lat) * r, y = (b.lon - a.lon) * r; return 2 * R * Math.asin(Math.sqrt(Math.sin(x / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(y / 2) ** 2)); };
 const kmTxt = (m) => (m / 1000).toFixed(1).replace('.', ',') + ' ' + tr('км', 'km');
 const attrName = (a) => (LANG === 'uz' && a.nameUz ? a.nameUz : a.name);
+/** Метка запроса, по которой сервер узнаёт повтор. Работает и там, где страница открыта не по https (в локальной сети). */
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16)));
 
 /** Постоянные надписи страницы: у элемента русский текст и data-uz с узбекским (для полей: data-uz-ph). */
 function applyLang() {
@@ -89,6 +91,8 @@ function makeMap(id, onClick) {
   })();
   if (onClick) map.on('click', (e) => onClick({ lat: e.latlng.lat, lon: e.latlng.lng }));
   setTimeout(() => map.invalidateSize(), 80);
+  // место под карту поменяло размер (окно растянули, строка кнопок над картой перенеслась): карта подстраивается сама
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => map.invalidateSize()); ro.observe($(id)); map.on('unload', () => ro.disconnect()); }
   return map;
 }
 const mkIcon = (cls) => L.divIcon({ className: '', html: `<div class="mk ${cls}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });

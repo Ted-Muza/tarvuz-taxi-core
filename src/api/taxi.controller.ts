@@ -295,10 +295,10 @@ export class TaxiController {
   /** День водителя: часы на линии, километры с клиентом и без, скорость, заказы, маршрут за день. Водитель видит только свой. */
   @Roles('driver', 'operator', 'partner')
   @Get('reports/driver-day')
-  async driverDay(@Who() who: Principal, @Query('driverId') driverId?: string, @Query('date') date?: string) {
+  async driverDay(@Who() who: Principal, @Query('driverId') driverId?: string, @Query('date') date?: string, @Query('from') from?: string, @Query('to') to?: string) {
     const id = who.kind === 'driver' ? who.id : int(driverId, 'driverId');
     if (who.kind !== 'driver') sameService(who, await this.drivers.serviceOf(id));
-    return this.reports.driverDay(id, date);
+    return this.reports.driverDay(id, date, from || to ? { from, to } : undefined);
   }
 
   /** Все водители за день одной таблицей. */
