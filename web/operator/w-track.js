@@ -44,7 +44,7 @@ WIN.track = {
         </div>
         <div class="tside"><div data-r="sum"></div>
           <div class="h" style="margin:10px 0 4px" data-uz="Shu vaqtdagi buyurtmalar">Заказы за это время</div>
-          <div class="wgrid" style="flex:1;min-height:90px"><table class="g"><thead><tr><th style="width:52px" data-uz="Vaqt">Время</th><th data-uz="Yo‘nalish">Маршрут</th><th style="width:78px" class="r" data-uz="Summa">Сумма</th></tr></thead><tbody data-r="trips"></tbody></table></div>
+          <div class="wgrid" style="flex:1;min-height:90px"><table class="g fit"><thead><tr><th style="width:52px" data-uz="Vaqt">Время</th><th data-uz="Yo‘nalish">Маршрут</th><th style="width:78px" class="r" data-uz="Summa">Сумма</th></tr></thead><tbody data-r="trips"></tbody></table></div>
         </div>
       </div>`;
     const $w = (r) => win.body.querySelector(`[data-r="${r}"]`);

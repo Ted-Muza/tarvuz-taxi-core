@@ -174,3 +174,7 @@ tr.m-with_client td{background:#FDEDEE}tr.m-to_client td{background:#EEF5FF}tr.m
 #conn{background:var(--red);color:#fff;font-weight:700;font-size:12.5px;padding:4px 10px;border-radius:6px;white-space:nowrap;animation:connblink 1.2s ease-in-out infinite alternate}
 @keyframes connblink{from{opacity:1}to{opacity:.55}}
 @media (prefers-reduced-motion:reduce){#conn{animation:none}}
+/* небольшая таблица в узкой колонке (заказы в трекинге, история клиента): умещается по ширине, длинный адрес переносится */
+table.g.fit{width:100%}
+table.g.fit td{white-space:normal;height:auto;overflow-wrap:anywhere}
+table.g.fit td .mute{white-space:normal}

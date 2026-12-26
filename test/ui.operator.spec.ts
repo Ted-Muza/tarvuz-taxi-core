@@ -132,7 +132,9 @@ describeDb('операторская в окне браузера', () => {
 
   it('новый заказ: клавиша Insert открывает отдельное окно, после «Создать» оно закрывается, заказ выделен в «Текущих»', async () => {
     key('Insert');
-    await until(() => win('order'), 'окно нового заказа');
+    // окно открыто сразу, и курсор уже в поле телефона: первые цифры номера, набранные следом, не пропадают
+    expect(win('order')).toBeTruthy();
+    expect(w.document.activeElement).toBe(part('order', 'phone'));
     expect(tabs()).toContain('Новый заказ');
     type(part('order', 'phone'), '+998 90 111 22 33');
     await until(() => part('order', 'card').textContent.includes('Новый клиент'), 'карточка звонящего');

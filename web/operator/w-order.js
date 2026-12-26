@@ -50,7 +50,7 @@ function orderNew(win, p) {
         <div data-r="map" class="omap"></div>
         <div class="mute" data-uz="Xaritani bosing: avval olib ketish joyi, keyin boradigan joy.">Щелчок по карте ставит точку: сначала место подачи, потом место назначения.</div>
         <div data-r="histBox" style="display:none"><div class="h" style="margin:6px 0" data-uz="Mijoz buyurtmalari tarixi">История заказов клиента</div>
-          <div class="wgrid" style="max-height:220px"><table class="g"><thead><tr><th style="width:92px" data-uz="Sana">Дата</th><th data-uz="Yo‘nalish">Маршрут</th><th style="width:150px" data-uz="Natija">Итог</th><th class="r" style="width:70px" data-uz="Summa">Сумма</th></tr></thead><tbody data-r="hist"></tbody></table></div></div>
+          <div class="wgrid" style="max-height:220px"><table class="g fit"><thead><tr><th style="width:92px" data-uz="Sana">Дата</th><th data-uz="Yo‘nalish">Маршрут</th><th style="width:150px" data-uz="Natija">Итог</th><th class="r" style="width:70px" data-uz="Summa">Сумма</th></tr></thead><tbody data-r="hist"></tbody></table></div></div>
       </div>
     </div>
     <div class="ofoot"><div><div class="mute" data-r="estl"></div><div class="total" data-r="est">—</div></div>
@@ -198,7 +198,9 @@ function orderNew(win, p) {
   chips(); pts(); applyLang();
   if ($w('phone').value) loadCard();
   if (A && M) M.map.setView([A.lat, A.lon], 15);
-  setTimeout(() => { if (WM.has(win.id)) $w('phone').focus(); }, 30);
+  // курсор сразу в поле телефона: оператор нажимает Insert и тут же набирает номер, первые цифры не должны пропасть
+  $w('phone').focus();
+  setTimeout(() => { if (WM.has(win.id) && !win.body.contains(document.activeElement)) $w('phone').focus(); }, 30);
 
   return {
     render: () => { near(); draw(); },
