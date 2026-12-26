@@ -121,6 +121,13 @@ describe('таксометр', () => {
     expect(res.idleS).toBeCloseTo(10, 0);
     expect(res.movingS).toBeCloseTo(8, 0);
   });
+  it('при точной навигации короткий рывок в пробке идёт в оплату, при плохой точности нет', () => {
+    // стоим, рывок на 3,5 м за 2 с (6,3 км/ч), снова стоим
+    const pts = along([0, 0, 3.5, 3.5, 3.5]);
+    expect(measure(pts.map((f) => ({ ...f, accuracyM: 1.6 }))).totalKm).toBeCloseTo(0.0035, 4);
+    expect(measure(pts.map((f) => ({ ...f, accuracyM: 12 }))).totalKm).toBe(0);
+    expect(measure(pts).totalKm).toBe(0); // точность неизвестна: считается плохой
+  });
   it('время поездки делится на движение и простой без остатка', () => {
     const pts = along([0, 0, 3, 9, 20, 35, 50, 60, 66, 69, 70, 70, 70, 74, 85, 100]);
     const res = measure(pts);
