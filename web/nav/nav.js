@@ -437,14 +437,19 @@
     over: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-6 3-7 7-7s7-1 7-7"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg>',
     sound: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>',
     mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9Z"/><path d="m17 9 5 6M22 9l-5 6"/></svg>',
+    // открыть маршрут в другой программе
+    ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   };
   function buttons() {
     $('b-center').innerHTML = SVG.center;
     $('b-over').innerHTML = SVG.over;
     $('b-sound').innerHTML = SOUND ? SVG.sound : SVG.mute;
     $('b-sound').classList.toggle('off', !SOUND);
-    $('b-close').textContent = T('Закрыть', 'Yopish');
-    $('b-ext').textContent = T('Другой навигатор', 'Boshqa navigator');
+    $('b-close').innerHTML = SVG.close;
+    $('b-close').setAttribute('aria-label', T('Закрыть', 'Yopish'));
+    $('b-ext').innerHTML = SVG.ext;
+    $('b-ext').setAttribute('aria-label', T('Другой навигатор', 'Boshqa navigator'));
     $('speed').lastChild.textContent = T('км/ч', 'km/s');
     var embed = !!window.ReactNativeWebView;
     $('b-close').style.display = embed ? '' : 'none';
