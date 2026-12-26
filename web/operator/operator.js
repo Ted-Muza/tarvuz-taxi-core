@@ -80,8 +80,16 @@ function renderAll() {
 }
 
 // ---- данные
+let failed = 0, lastOk = 0;
+/** Связь с сервером пропала: оператор видит это сразу и знает, от какого времени данные на экране. Один сбой не в счёт. */
+function connection() {
+  const el = $('conn'), lost = failed >= 2;
+  el.style.display = lost ? '' : 'none';
+  if (lost) el.textContent = tr('Нет связи с сервером', 'Server bilan aloqa yo‘q') + (lastOk ? ` · ${tr('данные от', 'ma’lumotlar vaqti')} ${new Date(lastOk).toLocaleTimeString('ru-RU')}` : '');
+}
 async function refresh() {
-  try { [orders, drivers] = await Promise.all([api('orders-recent?limit=200&serviceId=' + sid), api('drivers?serviceId=' + sid)]); } catch { return; }
+  try { [orders, drivers] = await Promise.all([api('orders-recent?limit=200&serviceId=' + sid), api('drivers?serviceId=' + sid)]); } catch { failed++; connection(); return; }
+  failed = 0; lastOk = Date.now(); connection();
   $('s-act').textContent = orders.filter((o) => !FIN.includes(o.state)).length;
   $('s-drv').textContent = drivers.filter((d) => d.status !== 'offline').length;
   renderAll();

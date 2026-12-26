@@ -171,3 +171,6 @@ tr.m-with_client td{background:#FDEDEE}tr.m-to_client td{background:#EEF5FF}tr.m
 /* на мониторе поуже (1366 точек) кнопки вверху остаются в одну строку: подписи плотнее, имя службы не показывается */
 @media (max-width:1480px){#who{display:none}#bar{gap:8px}#tools button{padding:6px 8px}#stat{gap:10px}}
 @media (max-width:1180px){#tools button span{display:none}#tools button{padding:6px 10px}#tools button[data-open=order] span{display:inline}}
+#conn{background:var(--red);color:#fff;font-weight:700;font-size:12.5px;padding:4px 10px;border-radius:6px;white-space:nowrap;animation:connblink 1.2s ease-in-out infinite alternate}
+@keyframes connblink{from{opacity:1}to{opacity:.55}}
+@media (prefers-reduced-motion:reduce){#conn{animation:none}}

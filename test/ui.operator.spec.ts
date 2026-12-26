@@ -278,6 +278,22 @@ describeDb('операторская в окне браузера', () => {
     await until(() => part('track', 'sum').textContent.includes('6,6'), 'последние 24 часа');
   });
 
+  it('связь с сервером пропала: вверху появляется заметная надпись со временем последних данных, вернулась — исчезает', async () => {
+    const conn = w.document.getElementById('conn');
+    expect(conn.style.display).toBe('none');
+    const real = w.fetch;
+    w.fetch = () => Promise.reject(new Error('нет сети'));
+    await w.eval('refresh()');
+    expect(conn.style.display).toBe('none'); // один сбой не в счёт
+    await w.eval('refresh()');
+    expect(conn.style.display).toBe('');
+    expect(conn.textContent).toMatch(/^Нет связи с сервером · данные от \d\d:\d\d:\d\d$/);
+    expect(rows('crews')).toHaveLength(3); // то, что было на экране, остаётся
+    w.fetch = real;
+    await w.eval('refresh()');
+    expect(conn.style.display).toBe('none');
+  });
+
   it('язык: подписи окон, закладок и таблиц переводятся без перезагрузки', async () => {
     w.document.querySelector('#bar [data-lang="uz"]').click();
     expect(tabs().slice(0, 3)).toEqual(['Joriy/Oldindan buyurtmalar', 'Ekipajlar joylashuvi', 'Ekipajlar']);
