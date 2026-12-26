@@ -55,6 +55,7 @@ describeDb('вход по ролям и мгновенные сообщения'
     await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     await db.migrate();
     ({ serviceId, groupId } = await seed(db));
+    await db.query("UPDATE tariffs SET params = params - 'city_polygon'"); // расчёты здесь проверяются без черты города
     const other = (await db.query(`INSERT INTO services (name) VALUES ('Пискент') RETURNING id`)).rows[0].id;
     const auth = new AuthService(db);
     await auth.createStaff('admin', 'пароль-админа-1', 'admin', null);

@@ -8,5 +8,10 @@
 cat = { map: { pmtiles: 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: [40.8087, 69.1988] } };
 const only = new URLSearchParams(location.search).get('base'); if (only === 'server') cat.map.pmtiles = null; if (only === 'file') cat.map.server = false;
 const m = makeMap('map');
+// ?poly=широта,долгота;широта,долгота;… рисует границу поверх карты (для сверки черты города); ?c=широта,долгота&z=15 задаёт вид
+const q = new URLSearchParams(location.search);
+const pts = (q.get('poly') || '').split(';').map((x) => x.split(',').map(Number)).filter((x) => x.length === 2 && Math.abs(x[0]) <= 90 && Math.abs(x[1]) <= 180 && (x[0] || x[1]));
+if (m && pts.length >= 3) { L.polygon(pts, { color: '#D62839', weight: 3, fillOpacity: 0.06 }).addTo(m); pts.forEach((x) => L.circleMarker(x, { radius: 4, color: '#111', weight: 1, fillColor: '#FFE600', fillOpacity: 1 }).addTo(m)); setTimeout(() => m.fitBounds(pts, { padding: [20, 20] }), 200); document.querySelector('.h').textContent = 'Проверка карты: граница, точек ' + pts.length; }
+const c = (q.get('c') || '').split(',').map(Number); if (m && c.length === 2 && c[0] && c[1]) setTimeout(() => m.setView(c, Number(q.get('z')) || 15), 400);
 setTimeout(() => { document.getElementById('st').textContent = 'Источник карты: ' + ({ 'own-file': 'свой файл карты (хранилище)', 'own-server': 'плитки со своего сервера', osm: 'OpenStreetMap (своя не загрузилась)' }[m && m.baseName] || 'не определён'); }, 4000);
 </script></body></html>

@@ -53,15 +53,20 @@ export function estimateTrip(tariff: Tariff, a: { lat: number; lon: number }, b:
   return { segments: segs.map((x) => ({ zone: x.zone, km: x.km * k })) };
 }
 
-type Packed = [number, number, number, number | null, number];
+type Packed = [number, number, number, number | null, number] | [number, number, number, number | null, number, number];
 const MAX_TRACK_POINTS = 40000;
 
-/** Точки трека в компактном виде для хранения: [время, широта, долгота, точность, признак подмены]. Битые точки отбрасываются. */
+/**
+ * Точки трека в компактном виде для хранения: [время, широта, долгота, точность, признак подмены, скорость].
+ * Скорость (м/с, по данным приёмника GPS) пишется, только если телефон её прислал. Битые точки отбрасываются.
+ */
 function pack(fixes: Fix[]): Packed[] {
   const out: Packed[] = [];
   for (const f of fixes) {
     if (!f || !Number.isFinite(f.t) || !Number.isFinite(f.lat) || !Number.isFinite(f.lon) || Math.abs(f.lat) > 90 || Math.abs(f.lon) > 180) continue;
-    out.push([f.t, f.lat, f.lon, Number.isFinite(f.accuracyM) ? (f.accuracyM as number) : null, f.mock ? 1 : 0]);
+    const acc = Number.isFinite(f.accuracyM) ? (f.accuracyM as number) : null;
+    const speed = Number.isFinite(f.speed) && (f.speed as number) >= 0 && (f.speed as number) < 100 ? Math.round((f.speed as number) * 100) / 100 : null;
+    out.push(speed == null ? [f.t, f.lat, f.lon, acc, f.mock ? 1 : 0] : [f.t, f.lat, f.lon, acc, f.mock ? 1 : 0, speed]);
   }
   return out;
 }
@@ -73,7 +78,7 @@ function unpack(points: Packed[]): Fix[] {
   for (const p of [...points].sort((a, b) => a[0] - b[0])) {
     if (seen.has(p[0])) continue;
     seen.add(p[0]);
-    out.push({ t: p[0], lat: p[1], lon: p[2], accuracyM: p[3] ?? undefined, mock: p[4] === 1 });
+    out.push({ t: p[0], lat: p[1], lon: p[2], accuracyM: p[3] ?? undefined, mock: p[4] === 1, speed: p[5] ?? undefined });
   }
   return out;
 }

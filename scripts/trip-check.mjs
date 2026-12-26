@@ -127,7 +127,7 @@ try {
     for (const p of [...stored].sort((a, b) => a[0] - b[0])) {
       if (seen.has(p[0])) continue;
       seen.add(p[0]);
-      fixes.push({ t: p[0], lat: p[1], lon: p[2], accuracyM: p[3] ?? undefined, mock: p[4] === 1 });
+      fixes.push({ t: p[0], lat: p[1], lon: p[2], accuracyM: p[3] ?? undefined, mock: p[4] === 1, speed: p[5] ?? undefined });
     }
     const tripMin = o.started_at && o.finished_at ? (new Date(o.finished_at) - new Date(o.started_at)) / 60000 : 0;
     console.log(`\n=== заказ ${o.id} (${o.source}${o.continues_order_id ? ', продолжение ' + o.continues_order_id : ''}), водитель ${o.driver_id}`);
@@ -157,7 +157,26 @@ try {
     const dist = fixes.map((f) => haversineM(center[0], center[1], f.lat, f.lon) / 1000);
     console.log(`  от центра службы: начало ${f1(dist[0])} км, конец ${f1(dist[dist.length - 1])} км, ближе всего ${f1(Math.min(...dist))} км, дальше всего ${f1(Math.max(...dist))} км`);
     const now = measure(fixes, { idleSpeedKmh: idleKmh }, poly ? (lat, lon) => pointInPolygon(lat, lon, poly) : undefined);
-    console.log(`пересчёт нынешним таксометром: всего ${f3(now.totalKm)} км, движение ${Math.round(now.movingS)} с, простой ${Math.round(now.idleS)} с`);
+    console.log(`пересчёт нынешним таксометром: в оплату ${f3(now.totalKm)} км (город ${f3(now.cityKm)}, загород ${f3(now.countryKm)}), на простое ${f3(now.idleKm ?? 0)} км, движение ${Math.round(now.movingS)} с, простой ${Math.round(now.idleS)} с`);
+    const withSpeed = fixes.filter((f) => f.speed != null);
+    if (withSpeed.length > fixes.length / 2) {
+      // то же правило, но скорость берётся из приёмника GPS: для сверки, в расчёте не участвует
+      let paid = 0;
+      let idle = 0;
+      let idleS = 0;
+      const good = fixes.filter((f) => (f.accuracyM ?? 10) <= 30);
+      for (let i = 1; i < good.length; i++) {
+        const d = haversineM(good[i - 1].lat, good[i - 1].lon, good[i].lat, good[i].lon);
+        const dt = good[i].t - good[i - 1].t;
+        if (dt <= 0 || (d / dt) * 3.6 > 160) continue;
+        const v = good[i].speed != null ? good[i].speed * 3.6 : (d / dt) * 3.6;
+        if (v < idleKmh) {
+          idle += d;
+          if (v > 0.5) idleS += dt;
+        } else paid += d;
+      }
+      console.log(`по скорости приёмника GPS (точек со скоростью ${withSpeed.length}): в оплату ${f3(paid / 1000)} км, на простое ${f3(idle / 1000)} км, медленное движение ${Math.round(idleS)} с`);
+    }
     if (fixes.length >= 200) {
       const e = slowEpisodes(fixes, idleKmh);
       console.log(`шаги по скорости (от точки до точки): ${e.bands.join('; ')}`);

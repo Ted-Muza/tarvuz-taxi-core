@@ -92,6 +92,41 @@ describe('таксометр', () => {
     expect(res.totalKm).toBeCloseTo(0.5, 2);
     expect(res.idleS).toBeCloseTo(120, 0);
   });
+  // точки вдоль меридиана: metres[i] метров от начала, шаг по времени dt секунд
+  const along = (metres: number[], dt = 2, t0 = 0): Fix[] => metres.map((m, i) => ({ t: t0 + i * dt, lat: 40.8 + m / 111195, lon: 69.2 }));
+  it('метры на скорости ниже порога простоя в оплату не идут, как в Такси Мастер', () => {
+    // 1 км на 36 км/ч, минута ползком на 3 км/ч (50 м), ещё 1 км на 36 км/ч
+    const a = line(21);
+    const crawl: Fix[] = Array.from({ length: 12 }, (_, i) => ({ t: 100 + 5 * (i + 1), lat: a[20].lat + ((i + 1) * 50) / 12 / 111195, lon: 69.2 }));
+    const end = crawl[crawl.length - 1];
+    const b: Fix[] = Array.from({ length: 20 }, (_, i) => ({ t: end.t + 5 * (i + 1), lat: end.lat + ((i + 1) * 50) / 111195, lon: 69.2 }));
+    const res = measure([...a, ...crawl, ...b]);
+    expect(res.totalKm).toBeCloseTo(2.0, 3);
+    expect(res.idleKm).toBeCloseTo(0.05, 3);
+    expect(res.idleS).toBeCloseTo(60, 0);
+    expect(res.movingS).toBeCloseTo(200, 0);
+  });
+  it('путь, пройденный на скорости перед остановкой, оплачивается весь', () => {
+    // 21,6 км/ч, последний быстрый шаг 5 м (9 км/ч), затем метр ползком и стоянка
+    const res = measure(along([0, 12, 24, 36, 41, 42, 42, 42]));
+    expect(res.totalKm).toBeCloseTo(0.041, 4);
+    expect(res.idleKm).toBeCloseTo(0.001, 4);
+    expect(res.idleS).toBeCloseTo(6, 0);
+    expect(res.movingS).toBeCloseTo(8, 0);
+  });
+  it('скачки GPS на стоянке в путь не идут, а отъезд считается от места стоянки', () => {
+    // стоим, GPS прыгает на 6 м и обратно (по шагу это «10 км/ч»), потом машина уезжает
+    const res = measure(along([0, 0, 0, 6, 0, 0, 5, 15, 30, 45]));
+    expect(res.totalKm).toBeCloseTo(0.045, 4);
+    expect(res.idleS).toBeCloseTo(10, 0);
+    expect(res.movingS).toBeCloseTo(8, 0);
+  });
+  it('время поездки делится на движение и простой без остатка', () => {
+    const pts = along([0, 0, 3, 9, 20, 35, 50, 60, 66, 69, 70, 70, 70, 74, 85, 100]);
+    const res = measure(pts);
+    expect(res.movingS + res.idleS).toBeCloseTo(pts[pts.length - 1].t - pts[0].t, 6);
+    expect(res.totalKm + res.idleKm).toBeCloseTo(0.1, 3);
+  });
   it('город и загород делятся по границе', () => {
     const square: [number, number][] = [[40.8, 69.19], [40.81, 69.19], [40.81, 69.21], [40.8, 69.21]];
     const res = measure(line(41), {}, (la, lo) => pointInPolygon(la, lo, square));
@@ -109,6 +144,44 @@ describe('таксометр', () => {
     const pts = line(5);
     pts[2] = { ...pts[2], mock: true };
     expect(measure(pts).needsReview).toBe(true);
+  });
+});
+
+describe('черта города Бука из стартового тарифа', () => {
+  const tariff = tariffFromJson(boka);
+  const poly = tariff.cityPolygon as [number, number][];
+  const inCity = (la: number, lo: number) => pointInPolygon(la, lo, poly);
+  it('перенесена из Такси Мастер: 48 точек вокруг города', () => {
+    expect(poly).toHaveLength(48);
+    for (const [la, lo] of poly) {
+      expect(la).toBeGreaterThan(40.79);
+      expect(la).toBeLessThan(40.835);
+      expect(lo).toBeGreaterThan(69.175);
+      expect(lo).toBeLessThan(69.23);
+    }
+  });
+  it('центр города внутри, соседние сёла и трасса снаружи', () => {
+    expect(inCity(40.8087, 69.1988)).toBe(true); // центр службы
+    expect(inCity(40.814272, 69.201305)).toBe(true); // центр Буки на карте
+    expect(inCity(40.8335, 69.185)).toBe(false); // Яхшибайтепа, севернее черты
+    expect(inCity(40.8085, 69.245)).toBe(false); // Ачамайли, восточнее
+    expect(inCity(40.787, 69.21)).toBe(false); // Джагалбайлы, южнее
+    expect(inCity(40.812, 69.165)).toBe(false); // Кульдаштепа, западнее
+  });
+  it('поездка целиком за чертой считается по загородному тарифу, как у Такси Мастер 25.12.2026', () => {
+    // 51,98 км за городом: Такси Мастер насчитал 178 307,55 до округления и 178 400 к оплате
+    const r = calculate({ ...tariff, timeSurcharges: [] }, { segments: [{ zone: 'country', km: 51.9826 }] });
+    expect(r.boarding).toBe(6000);
+    expect(Math.abs(r.boarding + r.distance - 178307.55)).toBeLessThan(1);
+    expect(r.total).toBe(178400);
+  });
+  it('таксометр делит путь по этой черте: из центра на север 5 км', () => {
+    const pts: Fix[] = Array.from({ length: 101 }, (_, i) => ({ t: i * 5, lat: 40.812 + (i * 50) / 111195, lon: 69.2 }));
+    const res = measure(pts, {}, inCity);
+    expect(res.totalKm).toBeCloseTo(5.0, 2);
+    expect(res.cityKm).toBeGreaterThan(1.5);
+    expect(res.countryKm).toBeGreaterThan(2.5);
+    expect(res.segments.map((x) => x.zone)).toEqual(['city', 'country']);
   });
 });
 

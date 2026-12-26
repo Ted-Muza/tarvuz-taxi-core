@@ -51,6 +51,9 @@ describeDb('заказы на базе данных', () => {
     await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     await db.migrate();
     ({ serviceId, groupId } = await seed(db));
+    // здесь проверяются расчёты и движение заказа, а не география: тариф берётся без черты города.
+    // Сама черта Буки из стартового тарифа проверяется отдельно (test/core.spec.ts), тест границы ставит свою.
+    await db.query("UPDATE tariffs SET params = params - 'city_polygon'");
   });
   beforeEach(async () => {
     await db.query('UPDATE drivers SET busy_order_id = NULL; TRUNCATE order_reviews, order_events, tracks, driver_ledger, orders, drivers, clients RESTART IDENTITY CASCADE;');
