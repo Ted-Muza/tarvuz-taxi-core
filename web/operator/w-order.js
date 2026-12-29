@@ -219,6 +219,8 @@ function orderNew(win, p) {
 }
 
 // ---------------------------------------------------------------- открытый заказ
+/** Пока водитель не приехал, у заказа можно менять и подачу, и доплаты. */
+const early = (o) => ['preliminary', 'searching', 'offered', 'assigned'].includes(o.state);
 function orderCard(win, id) {
   let o = orders.find((x) => x.id === id) || null, ed = null, pick = false, busy = false, loaded = false;
   win.body.innerHTML = `<div class="ocols"><div class="ocol form" data-r="info"><div class="mute" style="padding:8px">${tr('Загрузка…', 'Yuklanmoqda…')}</div></div>
@@ -226,6 +228,11 @@ function orderCard(win, id) {
   const $w = (r) => win.body.querySelector(`[data-r="${r}"]`);
   const M = orderMap(win, async (pt) => {
     if (!pick || !ed) return;
+    if (pick === 'A') {
+      ed.apt = pt;
+      const r = await api(`geo/reverse?lat=${pt.lat}&lon=${pt.lon}`).catch(() => null); if (r?.text && !ed.fromTyped) ed.from = r.text;
+      pick = false; paint(); draw(); return;
+    }
     pick = false; ed.pt = pt;
     if (!ed.to.trim()) { const r = await api(`geo/reverse?lat=${pt.lat}&lon=${pt.lon}`).catch(() => null); if (r?.text) ed.to = r.text; }
     paint(); draw();
@@ -239,6 +246,7 @@ function orderCard(win, id) {
     if (o.destination?.lat != null) { L.marker([o.destination.lat, o.destination.lon], { icon: mkIcon('b') }).bindTooltip('B', { permanent: true, direction: 'top' }).addTo(M.layer); box.push([o.destination.lat, o.destination.lon]); if (o.pickup.lat != null) L.polyline([[o.pickup.lat, o.pickup.lon], [o.destination.lat, o.destination.lon]], { color: '#0F4D2E', weight: 3, dashArray: '8 6' }).addTo(M.layer); }
     if (live && d?.lat != null) { L.marker([d.lat, d.lon], { icon: mkIcon('busy') }).bindTooltip(`${d.callsign || ''} ${d.name}`, { permanent: true, direction: 'bottom' }).addTo(M.layer); box.push([d.lat, d.lon]); }
     if (live && !o.driver) drivers.filter((x) => x.status === 'free' && x.lat != null).forEach((x) => L.marker([x.lat, x.lon], { icon: mkIcon('') }).bindTooltip(`${x.callsign || ''} ${x.name}`).addTo(M.layer));
+    if (ed?.apt) L.marker([ed.apt.lat, ed.apt.lon], { icon: mkIcon('a') }).bindTooltip(tr('новая подача', 'yangi olib ketish joyi'), { permanent: true, direction: 'top' }).addTo(M.layer);
     if (ed?.pt) L.marker([ed.pt.lat, ed.pt.lon], { icon: mkIcon('b') }).bindTooltip(tr('новое «куда»', 'yangi manzil'), { permanent: true, direction: 'top' }).addTo(M.layer);
     // Заказ целиком в поле зрения: один раз, когда окно уже нарисовано полностью (события заказа занимают место под картой).
     // Дальше карту двигает только оператор.
@@ -264,9 +272,9 @@ function orderCard(win, id) {
       ${row(tr('Причина отмены', 'Bekor qilish sababi'), esc(o.cancelReason || ''))}
       ${o.reviewReasons?.length ? row(tr('Проверить', 'Tekshirish'), `<span style="color:var(--redd)">${esc(o.reviewReasons.join(', '))}</span>`) : ''}
       <div class="oacts">
-        ${live ? `<div class="oact"><select data-r="as"><option value="">${tr('Назначить вручную…', 'Qo‘lda tayinlash…')}</option>${free.map((d) => ({ d, m: o.pickup.lat != null && d.lat != null ? distM(d, o.pickup) : null })).sort((x, y) => (x.m ?? 1e12) - (y.m ?? 1e12)).map(({ d, m }) => `<option value="${d.id}">${esc(d.callsign || '')} · ${esc(d.name)}${m != null ? ' · ' + kmTxt(m) : ''}</option>`).join('')}</select><button class="btn sm" data-r="assign">${tr('Назначить', 'Tayinlash')}</button></div>
+        ${live ? `<div class="oact"><select data-r="as"><option value="">${tr('Назначить вручную…', 'Qo‘lda tayinlash…')}</option>${free.map((d) => ({ d, m: o.pickup.lat != null && d.lat != null ? distM(d, o.pickup) : null })).sort((x, y) => (x.m ?? 1e12) - (y.m ?? 1e12)).map(({ d, m }) => `<option value="${d.id}">${esc(d.callsign || '')} · ${esc(d.name)}${m != null ? ' · ' + kmTxt(m) : ''}</option>`).join('')}${drivers.filter((d) => d.mode === 'with_client' && !d.nextOrderId && d.id !== o.driver?.id).map((d) => `<option value="${d.id}">${esc(d.callsign || '')} · ${esc(d.name)} · ${tr('следующим, довозит клиента', 'keyingi, mijozni olib boryapti')}</option>`).join('')}</select><button class="btn sm" data-r="assign">${tr('Назначить', 'Tayinlash')}</button></div>
         <div class="oact"><select data-r="cr">${(reasons.operator.length ? reasons.operator : ['Клиент отказался']).map((r) => `<option>${esc(r)}</option>`).join('')}</select><button class="btn red sm" data-r="cancel">${tr('Отменить заказ', 'Bekor qilish')}</button></div>` : ''}
-        ${live && ed ? `<div class="oedit"><label class="f" style="grid-column:1/3">${tr('Куда', 'Qayerga')} ${ed.pt ? `<b style="color:var(--g)">· ${tr('новая точка стоит', 'yangi nuqta qo‘yildi')}</b>` : ''}<div class="orow"><input data-r="ed-to" value="${esc(ed.to)}"><button class="btn line sm" data-r="ed-pick" style="white-space:nowrap">${tr('Точка на карте', 'Xaritada nuqta')}</button></div></label><label class="f">${tr('Звонить на', 'Qo‘ng‘iroq')}<input data-r="ed-contact" value="${esc(ed.contact)}"></label><label class="f">${tr('Пассажир', 'Yo‘lovchi')}<input data-r="ed-pass" value="${esc(ed.pass)}"></label><label class="f" style="grid-column:1/3">${tr('Комментарий водителю', 'Haydovchiga izoh')}<input data-r="ed-comment" value="${esc(ed.comment)}"></label><div class="orow" style="grid-column:1/3;justify-content:flex-end"><button class="btn line sm" data-r="ed-x">${tr('Не менять', 'O‘zgartirmaslik')}</button><button class="btn sm" data-r="ed-save">${tr('Сохранить правку', 'Saqlash')}</button></div></div>` : ''}
+        ${live && ed ? `<div class="oedit">${early(o) ? `<label class="f" style="grid-column:1/3">${tr('Откуда', 'Qayerdan')} ${ed.apt ? `<b style="color:var(--g)">· ${tr('новая точка стоит', 'yangi nuqta qo‘yildi')}</b>` : ''}<div class="orow"><input data-r="ed-from" value="${esc(ed.from)}"><button class="btn line sm" data-r="ed-picka" style="white-space:nowrap">${tr('Точка на карте', 'Xaritada nuqta')}</button></div></label>` : ''}<label class="f" style="grid-column:1/3">${tr('Куда', 'Qayerga')} ${ed.pt ? `<b style="color:var(--g)">· ${tr('новая точка стоит', 'yangi nuqta qo‘yildi')}</b>` : ''}<div class="orow"><input data-r="ed-to" value="${esc(ed.to)}"><button class="btn line sm" data-r="ed-pick" style="white-space:nowrap">${tr('Точка на карте', 'Xaritada nuqta')}</button></div></label>${early(o) ? `<div style="grid-column:1/3"><div class="mute" style="margin-bottom:4px">${tr('Доплаты и требования', 'Qo‘shimcha to‘lov va talablar')}</div><div class="chips">${cat.attributes.map((a) => `<div class="chip ${ed.attrs.has(a.name) ? 'on' : ''}" data-ea="${esc(a.name)}">${esc(attrName(a))}${a.amount ? ' +' + num(a.amount) : ''}${a.percent ? ' +' + a.percent + '%' : ''}</div>`).join('')}</div></div>` : ''}<label class="f">${tr('Звонить на', 'Qo‘ng‘iroq')}<input data-r="ed-contact" value="${esc(ed.contact)}"></label><label class="f">${tr('Пассажир', 'Yo‘lovchi')}<input data-r="ed-pass" value="${esc(ed.pass)}"></label><label class="f" style="grid-column:1/3">${tr('Комментарий водителю', 'Haydovchiga izoh')}<input data-r="ed-comment" value="${esc(ed.comment)}"></label><div class="orow" style="grid-column:1/3;justify-content:flex-end"><button class="btn line sm" data-r="ed-x">${tr('Не менять', 'O‘zgartirmaslik')}</button><button class="btn sm" data-r="ed-save">${tr('Сохранить правку', 'Saqlash')}</button></div></div>` : ''}
         <div class="orow">${live && !ed ? `<button class="btn line sm" data-r="ed">${tr('Изменить заказ', 'O‘zgartirish')}</button>` : ''}${o.needsReview && !live ? `<button class="btn line sm" data-r="rev">${tr('Проверено', 'Tekshirildi')}</button>` : ''}<button class="btn line sm" data-r="repeat">${tr('Повторить', 'Takrorlash')}</button><button class="btn line sm" data-r="close">${tr('Закрыть · Esc', 'Yopish · Esc')}</button></div>
       </div>`;
     $w('ev').innerHTML = (o.events || []).map((e) => `<div><b>${hm(e.at)}</b> ${esc(S[e.to_state] || e.to_state)}${e.reason ? ` <span class="mute">(${esc(e.reason)})</span>` : ''}</div>`).join('') || `<div class="mute">${tr('Событий нет', 'Voqealar yo‘q')}</div>`;
@@ -277,14 +285,24 @@ function orderCard(win, id) {
     on('assign', 'click', () => { const driverId = Number($w('as').value); if (!driverId) return void toast(tr('Выберите водителя', 'Haydovchini tanlang'), true); done(() => api(`orders/${id}/assign`, 'POST', { driverId }), tr('Водитель назначен', 'Haydovchi tayinlandi')); });
     on('cancel', 'click', () => done(() => api(`orders/${id}/cancel`, 'POST', { reason: $w('cr').value }), tr('Заказ отменён', 'Buyurtma bekor qilindi')));
     on('rev', 'click', () => done(() => api(`orders/${id}/review-done`, 'POST', {}), tr('Отметка снята', 'Belgi olindi')));
-    on('ed', 'click', () => { ed = { to: o.destination?.text || '', comment: o.comment || '', contact: o.contactPhone || '', pass: o.passenger || '', pt: null }; paint(); $w('ed-to')?.focus(); });
+    on('ed', 'click', () => { ed = { from: o.pickup.text || '', fromTyped: false, apt: null, attrs: new Set([...(o.surcharges || []).map((x) => x.name), ...(o.requiredAttrs || [])]), to: o.destination?.text || '', comment: o.comment || '', contact: o.contactPhone || '', pass: o.passenger || '', pt: null }; paint(); $w('ed-to')?.focus(); });
     on('ed-x', 'click', () => { ed = null; pick = false; paint(); draw(); });
+    on('ed-picka', 'click', () => { pick = 'A'; toast(tr('Нажмите на карте новое место подачи', 'Xaritada yangi olib ketish joyini bosing')); });
+    on('ed-from', 'input', (e) => { ed.from = e.target.value; ed.fromTyped = true; ed.apt = null; });
+    win.body.querySelectorAll('[data-ea]').forEach((b) => b.addEventListener('click', () => { const n = b.dataset.ea; ed.attrs.has(n) ? ed.attrs.delete(n) : ed.attrs.add(n); b.classList.toggle('on'); }));
     on('ed-pick', 'click', () => { pick = true; toast(tr('Нажмите на карте новое место назначения', 'Xaritada yangi boradigan joyni bosing')); });
     for (const [r, k] of [['ed-to', 'to'], ['ed-comment', 'comment'], ['ed-contact', 'contact'], ['ed-pass', 'pass']]) on(r, 'input', (e) => { ed[k] = e.target.value; if (k === 'to') ed.pt = null; });
     on('ed-save', 'click', () => {
       const same = (o.destination?.text || '') === ed.to.trim() && !ed.pt;
       const destination = !ed.to.trim() ? null : { text: ed.to.trim(), ...(ed.pt || (same && o.destination?.lat != null ? { lat: o.destination.lat, lon: o.destination.lon } : {})) };
-      done(() => api(`orders/${id}/edit`, 'POST', { destination, comment: ed.comment, contactPhone: ed.contact, passenger: ed.pass }), tr('Заказ изменён, водитель видит правку', 'Buyurtma o‘zgartirildi, haydovchi ko‘radi'));
+      // подача и доплаты уходят, только если их меняли: у приехавшего водителя их менять уже нельзя
+      const extra = {}, was = [...(o.surcharges || []).map((x) => x.name), ...(o.requiredAttrs || [])];
+      if (early(o) && (ed.apt || ed.from.trim() !== (o.pickup.text || ''))) {
+        if (!ed.from.trim()) return void toast(tr('Укажите адрес подачи', 'Olib ketish manzilini kiriting'), true);
+        extra.pickup = { text: ed.from.trim(), ...(ed.apt || {}) };
+      }
+      if (early(o) && (was.some((n) => !ed.attrs.has(n)) || [...ed.attrs].some((n) => !was.includes(n)))) extra.attributes = [...ed.attrs];
+      done(() => api(`orders/${id}/edit`, 'POST', { ...extra, destination, comment: ed.comment, contactPhone: ed.contact, passenger: ed.pass }), tr('Заказ изменён, водитель видит правку', 'Buyurtma o‘zgartirildi, haydovchi ko‘radi'));
     });
     on('repeat', 'click', () => openWin('order', { repeat: o }));
     on('close', 'click', () => WM.close(win.id));

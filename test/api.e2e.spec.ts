@@ -306,4 +306,31 @@ describeDb('вход по ролям и мгновенные сообщения'
     await http.post(`/api/v1/drivers-full/${a.id}`).set(adm).send({ ...a, password: 'выданный-пароль-1' }).expect(201);
     await http.post('/api/v1/auth/driver/login').send({ phone: '+998901110001', password: 'выданный-пароль-1' }).expect(201);
   });
+
+  it('водитель: что беру, доставка по доступу, перерыв, неделя и история; чужому нельзя', async () => {
+    const adm = as('admin'), drv = as('d1');
+    const me = async () => (await http.get('/api/v1/drivers/me').set(drv).expect(200)).body;
+    const m = await me();
+    expect(m.groups).toEqual([expect.objectContaining({ id: groupId, main: true, on: true })]);
+    expect(m).toMatchObject({ courierAccess: false, courierOn: false, onBreak: false, next: null });
+    const tariffId = (await http.get(`/api/v1/groups-full?serviceId=${serviceId}`).set(adm).expect(200)).body[0].tariffId;
+    const start = (await http.post('/api/v1/groups-full').set(adm).send({ serviceId, name: 'Старт тест', tariffId, percent: 7, level: 1 }).expect(201)).body.id;
+    await http.post('/api/v1/groups-full').set(adm).send({ serviceId, name: 'Плохой класс', tariffId, percent: 7, level: 9 }).expect(400);
+    await http.post(`/api/v1/drivers/${d1}/takes`).set(drv).send({ groupIds: [start], courier: true }).expect(409);
+    await http.post(`/api/v1/drivers/${d1}/takes`).set(drv).send({ groupIds: [start] }).expect(201);
+    await http.post(`/api/v1/drivers/${d2}/takes`).set(drv).send({ groupIds: [] }).expect(403);
+    expect((await me()).groups.find((g: any) => g.id === start)).toMatchObject({ on: true, percent: 7 });
+    // администратор даёт доступ к доставке; сохранение карточки не сбрасывает выбор водителя
+    const card = (await http.get(`/api/v1/drivers-full?serviceId=${serviceId}`).set(adm).expect(200)).body.find((x: any) => x.id === d1);
+    await http.post(`/api/v1/drivers-full/${d1}`).set(adm).send({ ...card, courierAccess: true }).expect(201);
+    await http.post(`/api/v1/drivers/${d1}/takes`).set(drv).send({ courier: true }).expect(201);
+    expect(await me()).toMatchObject({ courierAccess: true, courierOn: true });
+    expect((await me()).groups.find((g: any) => g.id === start).on).toBe(true);
+    await http.post(`/api/v1/drivers-full/${d1}`).set(adm).send({ ...card, courierAccess: false }).expect(201);
+    expect(await me()).toMatchObject({ courierAccess: false, courierOn: false });
+    const week = (await http.get('/api/v1/drivers/me/week').set(drv).expect(200)).body;
+    expect(week).toHaveLength(7);
+    expect(Array.isArray((await http.get('/api/v1/drivers/me/orders').set(drv).expect(200)).body)).toBe(true);
+    await http.get('/api/v1/drivers/me/orders').set(as('oper')).expect(403);
+  });
 });

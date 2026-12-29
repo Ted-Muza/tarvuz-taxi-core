@@ -630,4 +630,108 @@ describeDb('заказы на базе данных', () => {
     await drive(o.id, near, 1);
     await expect(orders.edit(o.id, { comment: 'поздно' })).rejects.toThrow('уже закрыт');
   });
+
+  // ---------- классы, выбор водителя, доставка, следующий заказ ----------
+  const group = async (name: string, level: number, percent: number) => {
+    const t = (await db.query('SELECT id FROM tariffs WHERE service_id=$1 LIMIT 1', [serviceId])).rows[0].id;
+    const r = (await db.query(`INSERT INTO settlement_rules (service_id, name, percent) VALUES ($1,$2,$3) ON CONFLICT (service_id, name) DO UPDATE SET percent=EXCLUDED.percent RETURNING id`, [serviceId, name, percent])).rows[0].id;
+    return (await db.query(`INSERT INTO crew_groups (service_id, name, tariff_id, settlement_rule_id, level) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (service_id, name) DO UPDATE SET level=EXCLUDED.level, settlement_rule_id=EXCLUDED.settlement_rule_id RETURNING id`, [serviceId, name, t, r, level])).rows[0].id as number;
+  };
+
+  it('классы: водитель сам включает только те, что ниже его; комиссия берётся по группе заказа', async () => {
+    const start = await group('Старт', 1, 5), comfort = await group('Комфорт', 3, 15), business = await group('Бизнес', 4, 20);
+    await drivers.setOnline(far, false);
+    await db.query('UPDATE drivers SET group_id=$2 WHERE id=$1', [near, comfort]);
+    expect((await drivers.takes(near)).map((g) => [g.name, g.main, g.on])).toEqual([['Комфорт', true, true], ['BO`KA', false, false], ['Старт', false, false]]);
+    // пока не включил, заказ Старта ему не идёт и из эфира не берётся
+    const o = await order({ groupId: start });
+    expect(o.state).toBe(State.SEARCHING);
+    await expect(orders.accept(o.id, near)).rejects.toThrow(/другой группы/);
+    await expect(drivers.choose(near, { groupIds: [business] })).rejects.toThrow(/не открыт/);
+    await drivers.choose(near, { groupIds: [start] });
+    expect(await orders.redispatch(serviceId)).toBe(1);
+    await at(o.id, DAY);
+    const done = await drive(o.id, near, 3);
+    expect(Number((await driver(near)).balance)).toBe(-Math.round(done.total! * 0.05)); // 5% Старта, а не 15% Комфорта
+    // пересел в Старт: свои прежние включения выше класса больше не действуют
+    await drivers.choose(near, { groupIds: [start, groupId] });
+    await db.query('UPDATE drivers SET group_id=$2 WHERE id=$1', [near, start]);
+    expect(await drivers.groupsOf(near)).toEqual([start]);
+    // администратор может открыть и класс выше; выключить его водитель может, а разрешение остаётся
+    await drivers.setExtraGroups(near, [comfort]);
+    expect((await drivers.groupsOf(near)).sort()).toEqual([start, comfort].sort());
+    await drivers.choose(near, { groupIds: [] });
+    expect(await drivers.groupsOf(near)).toEqual([start]);
+    expect((await drivers.takes(near)).find((g) => g.id === comfort)).toMatchObject({ on: false });
+  });
+
+  it('доставка: без доступа от администратора не включается; на перерыве такси не предлагается и не берётся', async () => {
+    await drivers.setOnline(far, false);
+    await expect(drivers.choose(near, { courier: true })).rejects.toThrow(/администратор/);
+    await db.query('UPDATE drivers SET courier_access=true WHERE id=$1', [near]);
+    await drivers.choose(near, { courier: true });
+    await drivers.setBreak(near, true, 'delivery');
+    expect((await drivers.list(serviceId)).find((d) => d.id === near)).toMatchObject({ mode: 'break', breakReason: 'delivery' });
+    const o = await order();
+    expect(o.state).toBe(State.SEARCHING);
+    await expect(orders.accept(o.id, near)).rejects.toThrow(/перерыв/);
+    await drivers.setBreak(near, false);
+    await orders.accept(o.id, near);
+    await expect(drivers.setBreak(near, true, 'delivery')).rejects.toThrow(/заказ такси/); // с клиентом на руках в доставку не уйти
+  });
+
+  it('следующий заказ: предлагается у точки Б, берётся из эфира только рядом с ней и сам становится текущим', async () => {
+    await drivers.setOnline(far, false);
+    const o = await order();
+    await orders.accept(o.id, near);
+    const nearB = { text: 'У точки Б', lat: B.lat + 300 / 111195, lon: B.lon }, away = { text: 'Далеко', lat: B.lat + 2000 / 111195, lon: B.lon };
+    const second = await order({ clientPhone: '90 000 00 02', pickup: nearB });
+    expect(second.state).toBe(State.SEARCHING); // ещё едет к первому клиенту: второй не предлагается
+    await expect(orders.accept(second.id, near)).rejects.toThrow(/занят/);
+    await orders.arrived(o.id, near);
+    await orders.start(o.id, near);
+    expect(await orders.offerNext()).toBe(0); // до точки Б два километра: рано
+    const third = await order({ clientPhone: '90 000 00 03', pickup: away });
+    await expect(orders.accept(third.id, near)).rejects.toThrow(/не дальше 500/);
+    expect((await orders.airNear([groupId], B)).map((a) => a.id)).toEqual([second.id]);
+
+    await drivers.position(near, B.lat - 800 / 111195, B.lon);
+    expect(await orders.offerNext()).toBe(1);
+    expect((await orders.get(second.id)).state).toBe(State.OFFERED);
+    // отказ не трогает поездку, и этому водителю заказ больше не предлагается
+    await orders.refuse(second.id, near);
+    expect(Number((await driver(near)).busy_order_id)).toBe(o.id);
+    expect(await orders.offerNext()).toBe(0);
+    // но взять его из эфира сам он может
+    await orders.accept(second.id, near);
+    await expect(orders.arrived(second.id, near)).rejects.toThrow(/сначала закончите/);
+    await expect(orders.accept(third.id, near)).rejects.toThrow(/уже есть/);
+    await at(o.id, DAY);
+    await orders.finish(o.id, near, { fixes: track(2) });
+    expect(Number((await driver(near)).busy_order_id)).toBe(second.id);
+    expect((await orders.arrived(second.id, near)).state).toBe(State.ARRIVED);
+  });
+
+  it('следующий заказ отменил клиент: поездка продолжается, водитель после неё свободен', async () => {
+    await drivers.setOnline(far, false);
+    const o = await order();
+    await orders.accept(o.id, near); await orders.arrived(o.id, near); await orders.start(o.id, near);
+    const second = await order({ clientPhone: '90 000 00 02', pickup: { text: 'У точки Б', lat: B.lat, lon: B.lon } });
+    await orders.accept(second.id, near);
+    await orders.cancel(second.id, Actor.CLIENT, 'Передумал');
+    expect(Number((await driver(near)).busy_order_id)).toBe(o.id);
+    await orders.finish(o.id, near, { fixes: track(2) });
+    expect((await driver(near)).busy_order_id).toBeNull();
+  });
+
+  it('оператор меняет адрес подачи и доплаты, пока водитель не приехал', async () => {
+    const o = await order();
+    const e = await orders.edit(o.id, { pickup: { text: 'Школа 3', lat: A.lat - 0.01, lon: A.lon }, attributes: ['Клиент с багажом'] });
+    expect(e.pickup.text).toBe('Школа 3');
+    expect(e.surcharges).toEqual([{ name: 'Клиент с багажом', amount: 2000, percent: 0 }]);
+    expect(e.estimate!).toBeGreaterThan(o.estimate! + 2000);
+    await expect(orders.edit(o.id, { attributes: ['Кондиционер'] })).rejects.toThrow(/нет: Кондиционер/);
+    await orders.accept(o.id, near); await orders.arrived(o.id, near);
+    await expect(orders.edit(o.id, { pickup: { text: 'Другое', lat: A.lat, lon: A.lon } })).rejects.toThrow(/не меняется/);
+  });
 });

@@ -26,7 +26,7 @@ const D = (v: unknown) => {
 interface DriverBody {
   serviceId?: number; groupId?: number; fullName?: string; phone?: string; callsign?: string; password?: string; priority?: number; active?: boolean;
   licenceNo?: string; licenceUntil?: string; carBrand?: string; carModel?: string; carColor?: string; carPlate?: string; carYear?: number;
-  techPassport?: string; insuranceUntil?: string; taxiLicenceNo?: string; taxiLicenceUntil?: string; note?: string; attributes?: string[]; extraGroupIds?: number[];
+  techPassport?: string; insuranceUntil?: string; taxiLicenceNo?: string; taxiLicenceUntil?: string; note?: string; attributes?: string[]; extraGroupIds?: number[]; courierAccess?: boolean;
 }
 
 interface ImportDriver {
@@ -59,7 +59,7 @@ export class AdminController {
     const rows = (
       await this.db.query(
         `SELECT d.*, g.name AS group_name,
-                COALESCE((SELECT array_agg(group_id) FROM driver_groups x WHERE x.driver_id = d.id AND x.enabled), '{}') AS extra_groups
+                COALESCE((SELECT array_agg(group_id) FROM driver_groups x WHERE x.driver_id = d.id AND x.granted), '{}') AS extra_groups
          FROM drivers d JOIN crew_groups g ON g.id = d.group_id WHERE d.service_id=$1 ORDER BY d.active DESC, d.callsign NULLS LAST, d.id`,
         [id],
       )
@@ -69,7 +69,7 @@ export class AdminController {
       status: !d.active ? 'off' : !d.online ? 'offline' : d.busy_order_id != null ? 'busy' : 'free', balance: Number(d.balance), rating: Number(d.rating), car: d.car,
       licenceNo: d.drv_licence_no, licenceUntil: D(d.drv_licence_until), carBrand: d.car_brand, carModel: d.car_model, carColor: d.car_color, carPlate: d.car_plate, carYear: d.car_year,
       techPassport: d.tech_passport, insuranceUntil: D(d.insurance_until), taxiLicenceNo: d.licence_no, taxiLicenceUntil: D(d.licence_until), note: d.note,
-      attributes: d.attributes, hasPassword: !!d.password_hash, seenAt: d.seen_at, createdAt: d.created_at,
+      attributes: d.attributes, hasPassword: !!d.password_hash, courierAccess: d.courier_access, courierOn: d.courier_on, seenAt: d.seen_at, createdAt: d.created_at,
     }));
   }
 
@@ -119,6 +119,7 @@ export class AdminController {
       throw e;
     }
     await this.setExtraGroups(id, serviceId, group.id, b.extraGroupIds);
+    await this.setCourierAccess(id, b.courierAccess);
     await this.audit.log(who, 'driver_create', 'driver', id, { name: str(b.fullName), callsign: f.callsign });
     return { id };
   }
@@ -149,8 +150,9 @@ export class AdminController {
       throw e;
     }
     await this.setExtraGroups(id, serviceId, group.id, b.extraGroupIds);
+    await this.setCourierAccess(id, b.courierAccess);
     if (b.password) await this.auth.setDriverPassword(id, String(b.password));
-    await this.audit.log(who, 'driver_update', 'driver', id, { active, passwordChanged: !!b.password });
+    await this.audit.log(who, 'driver_update', 'driver', id, { active, passwordChanged: !!b.password, courierAccess: b.courierAccess });
     return { ok: true };
   }
 
@@ -215,12 +217,18 @@ export class AdminController {
     return { dryRun: b.dryRun === true, total: b.items.length, added: ready.length, exists, problems, perGroup };
   }
 
+  /** Доступ к заказам доставки. Когда его снимают, доставка у водителя выключается сразу. */
+  private async setCourierAccess(driverId: number, on?: boolean) {
+    if (typeof on === 'boolean') await this.db.query('UPDATE drivers SET courier_access=$2, courier_on = courier_on AND $2 WHERE id=$1', [driverId, on]);
+  }
+
   private async setExtraGroups(driverId: number, serviceId: number, mainGroup: number, ids?: number[]) {
     if (!Array.isArray(ids)) return;
     const ok = (await this.db.query('SELECT id FROM crew_groups WHERE service_id=$1 AND id = ANY($2)', [serviceId, ids.map(Number).filter(Number.isInteger)])).rows.map((r) => r.id as number).filter((g) => g !== mainGroup);
     await this.db.tx(async (db) => {
-      await db.query('UPDATE driver_groups SET enabled=false WHERE driver_id=$1', [driverId]);
-      for (const g of ok) await db.query('INSERT INTO driver_groups (driver_id, group_id, enabled) VALUES ($1,$2,true) ON CONFLICT (driver_id, group_id) DO UPDATE SET enabled=true', [driverId, g]);
+      // снятое администратором разрешение исчезает; то, что водитель сам включил из классов ниже своего, остаётся за ним
+      await db.query('DELETE FROM driver_groups WHERE driver_id=$1 AND granted AND NOT (group_id = ANY($2))', [driverId, ok]);
+      for (const g of ok) await db.query('INSERT INTO driver_groups (driver_id, group_id) VALUES ($1,$2) ON CONFLICT (driver_id, group_id) DO UPDATE SET granted=true', [driverId, g]);
     });
   }
 

@@ -25,7 +25,7 @@ export class DriversService {
         if (!d.licence_no) throw new ConflictException('в карточке водителя не указана лицензия');
       }
     }
-    const r = await this.db.query('UPDATE drivers SET online=$2, seen_at=now() WHERE id=$1 AND active RETURNING id, service_id, online', [driverId, online]);
+    const r = await this.db.query('UPDATE drivers SET online=$2, on_break=false, break_reason=NULL, seen_at=now() WHERE id=$1 AND active RETURNING id, service_id, online', [driverId, online]);
     if (!r.rows[0]) throw new NotFoundException('водитель не найден');
     if (online) await this.db.query('INSERT INTO driver_sessions (driver_id) VALUES ($1) ON CONFLICT (driver_id) WHERE ended_at IS NULL DO NOTHING', [driverId]);
     else await this.db.query(`UPDATE driver_sessions SET ended_at = now(), end_reason = 'driver' WHERE driver_id=$1 AND ended_at IS NULL`, [driverId]);
@@ -38,7 +38,7 @@ export class DriversService {
    */
   async closeLostSessions(minutes = 30): Promise<number> {
     const r = await this.db.query(
-      `WITH lost AS (UPDATE drivers SET online = false WHERE online AND busy_order_id IS NULL AND seen_at < now() - make_interval(mins => $1) RETURNING id, seen_at)
+      `WITH lost AS (UPDATE drivers SET online = false, on_break = false, break_reason = NULL WHERE online AND busy_order_id IS NULL AND seen_at < now() - make_interval(mins => $1) RETURNING id, seen_at)
        UPDATE driver_sessions s SET ended_at = GREATEST(lost.seen_at, s.started_at), end_reason = 'lost' FROM lost WHERE s.driver_id = lost.id AND s.ended_at IS NULL`,
       [minutes],
     );
@@ -62,15 +62,70 @@ export class DriversService {
     return { ok: true };
   }
 
-  /** Все группы, заказы которых водитель берёт: основная и включённые дополнительные. */
+  /** Все группы, заказы которых водитель берёт: своя и включённые, на которые у него есть право. */
   async groupsOf(driverId: number): Promise<number[]> {
-    const r = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1 AND active', [driverId])).rows[0];
-    if (!r) throw new NotFoundException('водитель не найден');
-    const extra = (await this.db.query('SELECT group_id FROM driver_groups WHERE driver_id=$1 AND enabled', [driverId])).rows.map((x) => x.group_id as number);
-    return [...new Set([r.group_id as number, ...extra])];
+    if (!(await this.db.query('SELECT 1 FROM drivers WHERE id=$1 AND active', [driverId])).rowCount) throw new NotFoundException('водитель не найден');
+    return (await this.db.query('SELECT group_id FROM driver_takes WHERE driver_id=$1 ORDER BY group_id', [driverId])).rows.map((x) => x.group_id as number);
   }
 
-  /** Оператор отмечает, заказы каких ещё групп согласился брать водитель. Группы только своей службы. */
+  /**
+   * Что водитель берёт и что мог бы брать: своя группа (выключить нельзя), все классы ниже неё и то, что разрешил
+   * администратор. У каждой своя комиссия: с чужой группы удерживается её правило, а не правило группы водителя.
+   */
+  async takes(driverId: number) {
+    const rows = (
+      await this.db.query(
+        `SELECT g.id, g.name, g.level, r.percent, r.fixed, (g.id = d.group_id) AS main, (t.group_id IS NOT NULL) AS taken
+         FROM drivers d JOIN crew_groups mine ON mine.id = d.group_id JOIN crew_groups g ON g.service_id = d.service_id
+         JOIN settlement_rules r ON r.id = g.settlement_rule_id
+         LEFT JOIN driver_groups x ON x.driver_id = d.id AND x.group_id = g.id
+         LEFT JOIN driver_takes t ON t.driver_id = d.id AND t.group_id = g.id
+         WHERE d.id=$1 AND (g.id = d.group_id OR g.level < mine.level OR x.granted) ORDER BY g.level DESC, g.id`,
+        [driverId],
+      )
+    ).rows;
+    return rows.map((g) => ({ id: g.id as number, name: g.name as string, level: g.level as number, percent: Number(g.percent), fixed: Number(g.fixed), main: g.main as boolean, on: g.taken as boolean }));
+  }
+
+  /** Водитель сам выбирает, что брать: классы ниже своего, разрешённые группы и доставку, если к ней есть доступ. */
+  async choose(driverId: number, b: { groupIds?: unknown; courier?: unknown }) {
+    const d = (await this.db.query('SELECT courier_access FROM drivers WHERE id=$1 AND active', [driverId])).rows[0];
+    if (!d) throw new NotFoundException('водитель не найден');
+    if (b?.courier === true && !d.courier_access) throw new ConflictException('доступ к доставке даёт администратор');
+    if (b?.groupIds !== undefined) {
+      if (!Array.isArray(b.groupIds)) throw new BadRequestException('нужен список groupIds');
+      const want = new Set(b.groupIds.map(Number));
+      const may = (await this.takes(driverId)).filter((g) => !g.main);
+      const bad = [...want].filter((id) => !may.some((g) => g.id === id));
+      const own = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1', [driverId])).rows[0].group_id;
+      if (bad.some((id) => id !== own)) throw new ConflictException('этот класс вам не открыт');
+      await this.db.tx(async (db) => {
+        for (const g of may)
+          await db.query(
+            `INSERT INTO driver_groups (driver_id, group_id, enabled, granted) VALUES ($1,$2,$3,false)
+             ON CONFLICT (driver_id, group_id) DO UPDATE SET enabled = EXCLUDED.enabled`,
+            [driverId, g.id, want.has(g.id)],
+          );
+      });
+    }
+    if (typeof b?.courier === 'boolean') await this.db.query('UPDATE drivers SET courier_on=$2 WHERE id=$1', [driverId, b.courier]);
+    return { groups: await this.takes(driverId) };
+  }
+
+  /**
+   * Перерыв: такси водителю не предлагается, но он остаётся на линии. reason 'delivery': везёт заказ доставки.
+   * Начать перерыв с заказом такси на руках нельзя: иначе он потерял бы клиента.
+   */
+  async setBreak(driverId: number, on: boolean, reason?: string) {
+    const r = await this.db.query(
+      `UPDATE drivers SET on_break=$2, break_reason=$3 WHERE id=$1 AND active AND (NOT $2 OR (online AND busy_order_id IS NULL)) RETURNING service_id`,
+      [driverId, on, on ? (reason === 'delivery' ? 'delivery' : null) : null],
+    );
+    if (!r.rows[0]) throw new ConflictException('сейчас у вас заказ такси или вы не на линии');
+    return { onBreak: on, serviceId: r.rows[0].service_id as number };
+  }
+
+  /** Администратор или оператор разрешает группы любого класса. Только группы своей службы. Своё «выключено» водитель сохраняет. */
   async setExtraGroups(driverId: number, groupIds: number[]) {
     const d = (await this.db.query('SELECT service_id, group_id FROM drivers WHERE id=$1 AND active', [driverId])).rows[0];
     if (!d) throw new NotFoundException('водитель не найден');
@@ -78,8 +133,8 @@ export class DriversService {
     const ok = (await this.db.query('SELECT id FROM crew_groups WHERE service_id=$1 AND id = ANY($2)', [d.service_id, ids])).rows.map((x) => x.id as number);
     if (ok.length !== ids.length) throw new BadRequestException('группа не найдена в службе водителя');
     await this.db.tx(async (db) => {
-      await db.query('DELETE FROM driver_groups WHERE driver_id=$1', [driverId]);
-      for (const g of ok) await db.query('INSERT INTO driver_groups (driver_id, group_id) VALUES ($1,$2)', [driverId, g]);
+      await db.query('DELETE FROM driver_groups WHERE driver_id=$1 AND NOT (group_id = ANY($2))', [driverId, ok]);
+      for (const g of ok) await db.query('INSERT INTO driver_groups (driver_id, group_id) VALUES ($1,$2) ON CONFLICT (driver_id, group_id) DO UPDATE SET granted=true', [driverId, g]);
     });
     return { driverId, groups: await this.groupsOf(driverId) };
   }
@@ -103,7 +158,7 @@ export class DriversService {
   async list(serviceId: number) {
     const rows = (
       await this.db.query(
-        `SELECT d.id, d.full_name, d.callsign, d.car, d.car_color, d.car_plate, d.phone, d.group_id, d.online, d.on_break, d.busy_order_id,
+        `SELECT d.id, d.full_name, d.callsign, d.car, d.car_color, d.car_plate, d.phone, d.group_id, d.online, d.on_break, d.break_reason, d.courier_access, d.next_order_id, d.busy_order_id,
                 d.lat, d.lon, d.seen_at, d.balance, d.priority, o.state AS order_state, s.started_at AS session_from,
                 CASE WHEN NOT d.online THEN d.seen_at
                      WHEN o.state IN ('in_trip', 'payment') THEN o.started_at
@@ -127,7 +182,8 @@ export class DriversService {
         id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, carColor: d.car_color, carPlate: d.car_plate, phone: d.phone, groupId: d.group_id,
         status: !d.online ? 'offline' : d.on_break ? 'break' : busy ? 'busy' : 'free',
         mode, since: d.since, sessionFrom: d.session_from,
-        orderId: busy ? Number(d.busy_order_id) : null,
+        orderId: busy ? Number(d.busy_order_id) : null, nextOrderId: d.next_order_id == null ? null : Number(d.next_order_id),
+        breakReason: d.on_break ? d.break_reason : null, courierAccess: d.courier_access,
         lat: d.lat, lon: d.lon, seenAt: d.seen_at, speedKmh: d.speed == null ? null : Number(d.speed),
         balance: Number(d.balance), priority: d.priority,
       };

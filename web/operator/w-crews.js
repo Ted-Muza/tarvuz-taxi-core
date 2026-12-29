@@ -23,9 +23,9 @@ WIN.crews = {
       const M = MODES();
       return [
         { k: 'callsign', t: tr('Позывной', 'Belgi'), w: 76, v: (d) => d.callsign || '', h: (d) => `<b>${esc(d.callsign || '—')}</b>`, num: true },
-        { k: 'mode', t: tr('Состояние', 'Holati'), w: 140, v: (d) => RANK[d.mode] ?? 9, h: (d) => `<i class="dot" style="background:${MODE_COLOR[d.mode]}"></i>${esc(M[d.mode] || d.mode)}` },
+        { k: 'mode', t: tr('Состояние', 'Holati'), w: 140, v: (d) => RANK[d.mode] ?? 9, h: (d) => `<i class="dot" style="background:${MODE_COLOR[d.mode]}"></i>${esc(modeText(d))}` },
         { k: 'since', t: tr('Время', 'Vaqt'), w: 72, v: (d) => (d.since ? -new Date(d.since).getTime() : 0), h: (d) => `<span data-since="${d.id}">${d.since && d.mode !== 'offline' ? span(Date.now() - new Date(d.since)) : ''}</span>` },
-        { k: 'order', t: tr('Заказ', 'Buyurtma'), w: 62, v: (d) => d.orderId || 0, h: (d) => (d.orderId ? '№ ' + d.orderId : '') },
+        { k: 'order', t: tr('Заказ', 'Buyurtma'), w: 88, v: (d) => d.orderId || 0, h: (d) => (d.orderId ? '№ ' + d.orderId + (d.nextOrderId ? ` <span class="mute" title="${tr('Следующий заказ', 'Keyingi buyurtma')}">→ ${d.nextOrderId}</span>` : '') : '') },
         { k: 'name', t: tr('Водитель', 'Haydovchi'), w: 170, v: (d) => d.name, h: (d) => esc(d.name) },
         { k: 'car', t: tr('Автомобиль', 'Avtomobil'), w: 150, v: (d) => d.car || '', h: (d) => esc([d.car, d.carColor].filter(Boolean).join(' · ')) },
         { k: 'plate', t: tr('Гос. номер', 'Davlat raqami'), w: 92, v: (d) => d.carPlate || '', h: (d) => esc(d.carPlate || '') },

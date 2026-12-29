@@ -79,19 +79,21 @@ export class TaxiController {
   /** Оператор правит заказ: куда ехать, комментарий, «звонить на», пассажир. */
   @Roles('operator')
   @Post('orders/:id/edit')
-  async edit(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { destination?: { text?: string; lat?: number; lon?: number } | null; comment?: string; contactPhone?: string; passenger?: string }) {
+  async edit(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { pickup?: { text?: string; lat?: number; lon?: number }; attributes?: string[]; destination?: { text?: string; lat?: number; lon?: number } | null; comment?: string; contactPhone?: string; passenger?: string }) {
     await this.own(who, id);
     const cur = await this.orders.get(id);
     if (['done', 'cancelled', 'no_show'].includes(cur.state)) throw new BadRequestException('заказ уже закрыт');
     let routeKm: number | undefined;
     let routeLine: [number, number][] | undefined;
-    const d = b?.destination;
-    if (d && cur.pickup.lat != null && cur.pickup.lon != null && Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lon))) {
-      const r = await this.routing.route({ lat: cur.pickup.lat, lon: cur.pickup.lon }, { lat: Number(d.lat), lon: Number(d.lon) });
+    // новая сумма считается по дороге между теми точками, которые будут после правки
+    const at = (p?: { lat?: number | null; lon?: number | null } | null) => (p?.lat != null && p.lon != null && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)) ? { lat: Number(p.lat), lon: Number(p.lon) } : null);
+    const a = at(b?.pickup !== undefined ? b.pickup : cur.pickup), d = at(b?.destination !== undefined ? b.destination : cur.destination);
+    if (a && d && (b?.destination || b?.pickup || b?.attributes)) {
+      const r = await this.routing.route(a, { lat: Number(d.lat), lon: Number(d.lon) });
       if (!r.approx) { routeKm = r.km; routeLine = r.line; }
     }
     const o = await this.orders.edit(id, { ...b, routeKm, routeLine });
-    await this.audit.log(who, 'order_edit', 'order', id, { destination: b?.destination?.text, comment: b?.comment });
+    await this.audit.log(who, 'order_edit', 'order', id, { pickup: b?.pickup?.text, attributes: b?.attributes, destination: b?.destination?.text, comment: b?.comment });
     return o;
   }
 
@@ -250,6 +252,27 @@ export class TaxiController {
     const d = await this.drivers.setOnline(id, b?.online === true);
     if (d.online) await this.orders.redispatch(d.service_id); // вышел на линию: проверяем заказы, ждущие водителя
     return { id: d.id, online: d.online };
+  }
+
+  /** Водитель выбирает, какие заказы брать: классы ниже своего и доставку (если администратор дал доступ). */
+  @Roles('driver')
+  @Post('drivers/:id/takes')
+  async takes(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { groupIds?: number[]; courier?: boolean }) {
+    selfOnly(who, id);
+    const r = await this.drivers.choose(id, b);
+    await this.audit.log(who, 'driver_takes', 'driver', id, { groupIds: b?.groupIds, courier: b?.courier });
+    if (Array.isArray(b?.groupIds) && b.groupIds.length) await this.orders.redispatch(await this.drivers.serviceOf(id)); // включил класс: ждущие заказы идут и ему
+    return r;
+  }
+
+  /** Перерыв: остаётся на линии, но такси ему не предлагается (например, везёт заказ доставки). */
+  @Roles('driver')
+  @Post('drivers/:id/break')
+  async break(@Who() who: Principal, @Param('id', ParseIntPipe) id: number, @Body() b: { on?: boolean; reason?: string }) {
+    selfOnly(who, id);
+    const r = await this.drivers.setBreak(id, b?.on === true, b?.reason);
+    if (!r.onBreak) await this.orders.redispatch(r.serviceId);
+    return { onBreak: r.onBreak };
   }
 
   @Roles('driver')

@@ -34,7 +34,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
     });
     // предложения, на которые водитель не ответил, снимаются и уходят следующему
     if (process.env.OFFER_SWEEP !== 'off') {
-      this.sweep = setInterval(() => this.orders.expireOffers().catch(() => undefined), 3000);
+      this.sweep = setInterval(() => this.orders.expireOffers().then(() => this.orders.offerNext()).catch(() => undefined), 3000);
       // раз в 20 секунд: предварительные заказы, которым пора, уходят водителям
       this.prelim = setInterval(() => this.orders.activatePreliminary().catch(() => undefined), 20_000);
       this.prelim.unref();
@@ -55,10 +55,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleInit, OnMod
     try {
       const who = await this.auth.authenticate(String(socket.handshake.auth?.token ?? ''));
       if (who.kind === 'driver') {
-        const d = (await this.db.query('SELECT group_id FROM drivers WHERE id=$1 AND active', [who.id])).rows[0];
-        if (!d) throw new Error('нет водителя');
-        const extra = (await this.db.query('SELECT group_id FROM driver_groups WHERE driver_id=$1 AND enabled', [who.id])).rows;
-        socket.join([`driver:${who.id}`, `group:${d.group_id}`, ...extra.map((x) => `group:${x.group_id}`)]);
+        socket.join([`driver:${who.id}`, ...(await this.drivers.groupsOf(who.id)).map((g) => `group:${g}`)]);
       } else if (who.role === 'admin' && who.serviceId == null) socket.join('service:all');
       else if (who.serviceId != null && (who.role === 'operator' || who.role === 'admin' || who.role === 'partner')) socket.join(`service:${who.serviceId}`);
       else throw new Error('нет доступа');

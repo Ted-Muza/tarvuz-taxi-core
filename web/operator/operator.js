@@ -11,6 +11,8 @@ const MODES = () => ({
   offline: tr('Не на линии', 'Liniyada emas'), break: tr('Перерыв', 'Tanaffus'), free: tr('Свободен', 'Bo‘sh'), offered: tr('Предложен заказ', 'Buyurtma taklif qilindi'),
   to_client: tr('Едет к клиенту', 'Mijozga ketyapti'), waiting: tr('Ждёт клиента', 'Mijozni kutyapti'), with_client: tr('Везёт клиента', 'Mijozni olib ketyapti'),
 });
+/** Состояние экипажа словами: перерыв на доставку — не отдых, оператор должен это видеть. */
+const modeText = (d) => (d.mode === 'break' && d.breakReason === 'delivery' ? tr('Везёт доставку', 'Yetkazib bermoqda') : MODES()[d.mode] || d.mode);
 const MODE_COLOR = { offline: '#8A9690', break: '#5F7384', free: '#1B8A3E', offered: '#C98A00', to_client: '#1D6FD1', waiting: '#8B3FC7', with_client: '#D62839' };
 /** Промежуток времени: 4:07, 1:02:15. */
 const span = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };

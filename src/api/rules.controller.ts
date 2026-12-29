@@ -15,6 +15,7 @@ const TEMPLATES = tmTariffs as TariffTemplate[];
 const LIMITS: Record<keyof typeof DISPATCH_DEFAULTS, [number, number]> = {
   radius_m: [50, 20000], offer_timeout_s: [5, 120], max_offers: [1, 20], min_balance: [-10_000_000, 10_000_000],
   prelim_lead_min: [1, 180], refuse_window_s: [0, 3600], air_radius_m: [100, 100000],
+  next_radius_m: [0, 5000], next_from_m: [100, 20000],
 };
 
 /** Правила службы: группы экипажей с комиссией и правилами раздачи заказов, причины отмены, настройки, адрес по точке. */
@@ -35,14 +36,14 @@ export class RulesController {
   async groups(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
     const rows = (
       await this.db.query(
-        `SELECT g.id, g.name, g.kind, g.tariff_id, g.dispatch, t.name AS tariff_name, r.id AS rule_id, r.percent, r.fixed, r.credit,
+        `SELECT g.id, g.name, g.kind, g.level, g.tariff_id, g.dispatch, t.name AS tariff_name, r.id AS rule_id, r.percent, r.fixed, r.credit,
                 (SELECT count(*) FROM drivers d WHERE d.group_id = g.id AND d.active) AS drivers
-         FROM crew_groups g JOIN tariffs t ON t.id = g.tariff_id JOIN settlement_rules r ON r.id = g.settlement_rule_id WHERE g.service_id=$1 ORDER BY g.id`,
+         FROM crew_groups g JOIN tariffs t ON t.id = g.tariff_id JOIN settlement_rules r ON r.id = g.settlement_rule_id WHERE g.service_id=$1 ORDER BY g.level, g.id`,
         [this.service(who, serviceId)],
       )
     ).rows;
     return rows.map((g) => ({
-      id: g.id, name: g.name, tariffId: g.tariff_id, tariffName: g.tariff_name, percent: Number(g.percent), fixed: Number(g.fixed), credit: g.credit,
+      id: g.id, name: g.name, level: g.level, tariffId: g.tariff_id, tariffName: g.tariff_name, percent: Number(g.percent), fixed: Number(g.fixed), credit: g.credit,
       dispatch: { ...DISPATCH_DEFAULTS, ...(g.dispatch ?? {}) }, drivers: Number(g.drivers),
     }));
   }
@@ -50,7 +51,7 @@ export class RulesController {
   /** Новая группа или правка существующей (id в теле): название, тариф, комиссия службы, правила раздачи заказов. Только администратор. */
   @Roles()
   @Post('groups-full')
-  async saveGroup(@Who() who: Principal, @Body() b: { id?: number; serviceId?: number; name?: string; tariffId?: number; percent?: number; fixed?: number; dispatch?: Record<string, unknown> }) {
+  async saveGroup(@Who() who: Principal, @Body() b: { id?: number; serviceId?: number; name?: string; tariffId?: number; percent?: number; fixed?: number; level?: number; dispatch?: Record<string, unknown> }) {
     const sid = this.service(who, b?.serviceId);
     const name = String(b?.name ?? '').trim().slice(0, 60);
     if (!name) throw new BadRequestException('не указано название группы');
@@ -58,6 +59,8 @@ export class RulesController {
     if (!tariff) throw new BadRequestException('не выбран тариф');
     const percent = Number(b?.percent ?? 0), fixed = Math.round(Number(b?.fixed ?? 0));
     if (!(percent >= 0 && percent <= 100) || !(fixed >= 0 && fixed <= 1_000_000)) throw new BadRequestException('комиссия: процент от 0 до 100, сумма от 0');
+    const level = b?.level == null ? null : Number(b.level);
+    if (level != null && ![1, 2, 3, 4].includes(level)) throw new BadRequestException('класс: от 1 (Старт) до 4 (Бизнес)');
     const dispatch: Record<string, number> = {};
     for (const [k, [min, max]] of Object.entries(LIMITS)) {
       const v = b?.dispatch?.[k];
@@ -76,13 +79,13 @@ export class RulesController {
           let ruleId = g.settlement_rule_id as number;
           if (shared) ruleId = (await db.query('INSERT INTO settlement_rules (service_id, name, percent, fixed) VALUES ($1,$2,$3,$4) RETURNING id', [sid, `${name} #${g.id}`, percent, fixed])).rows[0].id;
           else await db.query('UPDATE settlement_rules SET percent=$2, fixed=$3 WHERE id=$1', [ruleId, percent, fixed]);
-          await db.query('UPDATE crew_groups SET name=$2, tariff_id=$3, settlement_rule_id=$4, dispatch=$5 WHERE id=$1', [g.id, name, tariff.id, ruleId, JSON.stringify(dispatch)]);
+          await db.query('UPDATE crew_groups SET name=$2, tariff_id=$3, settlement_rule_id=$4, dispatch=$5, level=COALESCE($6, level) WHERE id=$1', [g.id, name, tariff.id, ruleId, JSON.stringify(dispatch), level]);
           return g.id as number;
         }
         const ruleId = (await db.query('INSERT INTO settlement_rules (service_id, name, percent, fixed) VALUES ($1,$2,$3,$4) RETURNING id', [sid, `${name} ${Date.now() % 100000}`, percent, fixed])).rows[0].id;
-        return (await db.query('INSERT INTO crew_groups (service_id, name, tariff_id, settlement_rule_id, dispatch) VALUES ($1,$2,$3,$4,$5) RETURNING id', [sid, name, tariff.id, ruleId, JSON.stringify(dispatch)])).rows[0].id as number;
+        return (await db.query('INSERT INTO crew_groups (service_id, name, tariff_id, settlement_rule_id, dispatch, level) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [sid, name, tariff.id, ruleId, JSON.stringify(dispatch), level ?? 2])).rows[0].id as number;
       });
-      await this.audit.log(who, 'group_save', 'group', id, { name, percent, fixed, dispatch });
+      await this.audit.log(who, 'group_save', 'group', id, { name, level, percent, fixed, dispatch });
       return { id };
     } catch (e) {
       if ((e as { code?: string })?.code === '23505') throw new BadRequestException('группа с таким названием уже есть');

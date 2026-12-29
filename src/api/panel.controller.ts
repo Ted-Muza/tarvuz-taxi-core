@@ -33,7 +33,7 @@ export class PanelController {
   async catalog(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
     const id = this.service(who, serviceId);
     const services = (await this.db.query('SELECT id, name FROM services WHERE active AND ($1::int IS NULL OR id=$1) ORDER BY id', [who.serviceId])).rows;
-    const groups = (await this.db.query('SELECT g.id, g.name, g.kind, t.code AS tariff, t.name AS tariff_name FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.service_id=$1 ORDER BY g.id', [id])).rows;
+    const groups = (await this.db.query('SELECT g.id, g.name, g.kind, g.level, t.code AS tariff, t.name AS tariff_name FROM crew_groups g JOIN tariffs t ON t.id=g.tariff_id WHERE g.service_id=$1 ORDER BY g.level, g.id', [id])).rows;
     const attributes = (await this.db.query('SELECT name, name_uz, amount, percent, requires_driver FROM attributes WHERE service_id=$1 AND active ORDER BY requires_driver, name', [id])).rows.map((a) => ({ name: a.name, nameUz: a.name_uz, amount: Number(a.amount), percent: Number(a.percent), requiresDriver: a.requires_driver }));
     const c = (await this.db.query('SELECT settings FROM services WHERE id=$1', [id])).rows[0]?.settings?.center;
     return { serviceId: id, services, groups, attributes, map: { pmtiles: process.env.MAP_PMTILES_URL ?? 'https://tarvuz-maps.tedmuza013.workers.dev/uzbekistan.pmtiles', center: c ? [c.lat, c.lon] : [40.8087, 69.1988] } };
@@ -162,23 +162,67 @@ export class PanelController {
     }
   }
 
+  /** Закрытые заказы водителя, новые сверху: сколько заплатил клиент и сколько осталось водителю после комиссии и налога. */
+  @Roles('driver')
+  @Get('drivers/me/orders')
+  async myOrders(@Who() who: Principal, @Query('before') before?: string) {
+    const rows = (
+      await this.db.query(
+        `SELECT o.id, o.state, o.finished_at, o.pickup_text, o.dest_text, o.total, o.group_id, o.pay_method, (o.meter->>'totalKm')::numeric AS km, o.cancel_reason,
+                COALESCE((SELECT sum(l.amount) FROM driver_ledger l WHERE l.order_id = o.id AND l.driver_id = $1 AND l.kind IN ('commission','bonus','tax')), 0) AS fee
+         FROM orders o WHERE o.driver_id=$1 AND o.state IN ('done','cancelled','no_show') AND o.finished_at IS NOT NULL AND ($2::bigint IS NULL OR o.id < $2)
+         ORDER BY o.finished_at DESC LIMIT 30`,
+        [who.id, before && /^\d+$/.test(before) ? before : null],
+      )
+    ).rows;
+    return rows.map((o) => ({
+      id: Number(o.id), state: o.state, at: o.finished_at, pickup: o.pickup_text, destination: o.dest_text, groupId: o.group_id, payMethod: o.pay_method, reason: o.cancel_reason,
+      total: o.total == null ? null : Number(o.total), net: o.total == null ? null : Number(o.total) + Number(o.fee), km: o.km == null ? null : Number(o.km),
+    }));
+  }
+
+  /** Последние семь дней водителя по времени Ташкента: сколько заказов, сколько заплатили клиенты и сколько осталось ему. */
+  @Roles('driver')
+  @Get('drivers/me/week')
+  async myWeek(@Who() who: Principal) {
+    const rows = (
+      await this.db.query(
+        `WITH days AS (SELECT ((now() AT TIME ZONE 'Asia/Tashkent')::date - g) AS day FROM generate_series(0, 6) g)
+         SELECT to_char(days.day, 'YYYY-MM-DD') AS day, count(o.id) AS n, COALESCE(sum(o.total), 0) AS total,
+                COALESCE(sum((SELECT sum(l.amount) FROM driver_ledger l WHERE l.order_id = o.id AND l.driver_id = $1 AND l.kind IN ('commission','bonus','tax'))), 0) AS fee
+         FROM days LEFT JOIN orders o ON o.driver_id=$1 AND o.state='done' AND (o.finished_at AT TIME ZONE 'Asia/Tashkent')::date = days.day
+         GROUP BY days.day ORDER BY days.day`,
+        [who.id],
+      )
+    ).rows;
+    return rows.map((r) => ({ date: r.day as string, orders: Number(r.n), total: Number(r.total), net: Number(r.total) + Number(r.fee) }));
+  }
+
   /** Водитель о себе: состояние, баланс, текущий заказ и свободные заказы группы (эфир). */
   @Roles('driver')
   @Get('drivers/me')
   async me(@Who() who: Principal) {
-    const d = (await this.db.query('SELECT id, full_name, callsign, car, phone, group_id, online, on_break, busy_order_id, balance, lat, lon FROM drivers WHERE id=$1', [who.id])).rows[0];
+    const d = (await this.db.query('SELECT id, full_name, callsign, car, phone, group_id, online, on_break, break_reason, busy_order_id, next_order_id, balance, rating, courier_access, courier_on, lat, lon FROM drivers WHERE id=$1', [who.id])).rows[0];
     const order = d.busy_order_id == null ? null : await this.orders.get(Number(d.busy_order_id));
-    const air = d.online && !order ? await this.orders.air(await this.drivers.groupsOf(who.id), { lat: d.lat, lon: d.lon }) : [];
+    const next = d.next_order_id == null ? null : await this.orders.get(Number(d.next_order_id));
+    const groups = await this.drivers.takes(who.id);
+    const mine = groups.filter((g) => g.on).map((g) => g.id);
+    // свободен: весь эфир рядом; везёт клиента: только то, что можно взять следующим у точки Б
+    const ends = order?.state === 'in_trip' && !next && order.destination?.lat != null ? { lat: order.destination.lat as number, lon: order.destination.lon as number } : null;
+    const air = !d.online || d.on_break ? [] : !order ? await this.orders.air(mine, { lat: d.lat, lon: d.lon }) : ends ? await this.orders.airNear(mine, ends) : [];
     const rule = (await this.db.query('SELECT r.percent, r.fixed, g.name AS group_name, g.dispatch, g.tariff_id FROM crew_groups g JOIN settlement_rules r ON r.id = g.settlement_rule_id WHERE g.id=$1', [d.group_id])).rows[0];
-    let offerLeftS: number | null = null;
-    if (order?.state === 'offered') {
-      const o = (await this.db.query('SELECT extract(epoch FROM now() - offered_at) AS age FROM orders WHERE id=$1', [order.id])).rows[0];
-      offerLeftS = Math.max(0, Math.round(Number(rule?.dispatch?.offer_timeout_s ?? 15) - Number(o?.age ?? 0)));
-    }
+    // сколько осталось на ответ: по правилам группы заказа, она может быть не группой водителя
+    const left = async (o: typeof order) => {
+      if (o?.state !== 'offered') return null;
+      const r = (await this.db.query('SELECT extract(epoch FROM now() - o.offered_at) AS age, g.dispatch FROM orders o JOIN crew_groups g ON g.id = o.group_id WHERE o.id=$1', [o.id])).rows[0];
+      return Math.max(0, Math.round(Number(r?.dispatch?.offer_timeout_s ?? 15) - Number(r?.age ?? 0)));
+    };
+    const offerLeftS = await left(order);
     // тариф заказа (или группы водителя): телефон считает сумму по тем же числам, что и сервер
     const tariff = (await this.db.query('SELECT params FROM tariffs WHERE id=$1', [order?.tariffId ?? rule?.tariff_id])).rows[0]?.params ?? null;
     let refuseLeftS: number | null = null;
-    if (order?.state === 'assigned' && order.assignedAt) refuseLeftS = Math.max(0, Math.round(Number(rule?.dispatch?.refuse_window_s ?? 300) - (Date.now() - new Date(order.assignedAt).getTime()) / 1000));
+    const orderRules = order ? (await this.db.query('SELECT dispatch FROM crew_groups WHERE id=$1', [order.groupId])).rows[0]?.dispatch : null;
+    if (order?.state === 'assigned' && order.assignedAt) refuseLeftS = Math.max(0, Math.round(Number(orderRules?.refuse_window_s ?? 300) - (Date.now() - new Date(order.assignedAt).getTime()) / 1000));
     // продолжение поездки: если последний заказ водителя закрыт меньше 20 минут назад и ещё не продолжен
     const last = order
       ? null
@@ -196,10 +240,13 @@ export class PanelController {
         [who.id],
       )
     ).rows[0];
+    const shift = d.online ? (await this.db.query('SELECT started_at FROM driver_sessions WHERE driver_id=$1 AND ended_at IS NULL', [who.id])).rows[0] : null;
     return {
       id: d.id, name: d.full_name, callsign: d.callsign, car: d.car, phone: d.phone, online: d.online, balance: Number(d.balance),
       group: rule?.group_name ?? null, commissionPercent: Number(rule?.percent ?? 0), commissionFixed: Number(rule?.fixed ?? 0), minBalance: Number(rule?.dispatch?.min_balance ?? -5000),
       position: d.lat == null ? null : { lat: d.lat, lon: d.lon }, order, offerLeftS, refuseLeftS, air, tariff,
+      rating: Number(d.rating), onlineSince: shift?.started_at ?? null, groups, onBreak: d.on_break, breakReason: d.break_reason, courierAccess: d.courier_access, courierOn: d.courier_access && d.courier_on,
+      next, nextLeftS: await left(next), nextRadiusM: ends ? Number(orderRules?.next_radius_m ?? 500) : null,
       canContinue: last ? { id: Number(last.id), total: Number(last.total), finishedAt: last.finished_at } : null,
       // для продолжения закрытого заказа: участки прежней поездки, с которых продолжается цена километра
       continuesSegments: order?.continuesOrderId != null ? ((await this.db.query('SELECT meter FROM orders WHERE id=$1', [order.continuesOrderId])).rows[0]?.meter?.segments ?? []) : null,
