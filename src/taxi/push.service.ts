@@ -50,9 +50,12 @@ export class PushService {
     if (o.state === 'offered' && driver) {
       if (before === driver) return;
       this.offered.set(o.id, driver);
-      if (before) await this.send(before, { type: 'taxi_stop', orderId: String(o.id) }, 30);
       const left = await this.left(o.id, driver);
-      if (left > 0) await this.send(driver, { type: 'taxi_offer', orderId: String(o.id), leftS: String(left), ...this.words(o) }, left);
+      // новому водителю дорога каждая секунда: он не ждёт, пока прежнему уйдёт «снято»
+      await Promise.all([
+        before ? this.send(before, { type: 'taxi_stop', orderId: String(o.id) }, 30) : null,
+        left > 0 ? this.send(driver, { type: 'taxi_offer', orderId: String(o.id), leftS: String(left), ...this.words(o) }, left) : null,
+      ]);
       return;
     }
     if (before) {
@@ -60,7 +63,7 @@ export class PushService {
       // принял сам: на этом телефоне звонок уже замолчал, но мог звонить и другой его телефон
       await this.send(before, { type: 'taxi_stop', orderId: String(o.id) }, 30);
     }
-    if (o.state === 'assigned' && driver && driver !== before && (await this.byOperator(o.id))) {
+    if (o.state === 'assigned' && driver && (await this.byOperator(o.id))) {
       await this.send(driver, { type: 'taxi_given', orderId: String(o.id), ...this.words(o) }, 120);
     }
   }
@@ -90,7 +93,16 @@ export class PushService {
     return r?.actor === 'operator';
   }
 
+  /** Сбой одного сообщения не мешает следующим. */
   private async send(driverId: number, data: Record<string, string>, ttlS: number): Promise<void> {
+    try {
+      await this.post(driverId, data, ttlS);
+    } catch (err) {
+      this.log.warn(`push ${data.type}: ${(err as Error)?.message}`);
+    }
+  }
+
+  private async post(driverId: number, data: Record<string, string>, ttlS: number): Promise<void> {
     const account = this.key();
     if (!account) return;
     const devices = (await this.db.query('SELECT token FROM driver_devices WHERE driver_id=$1', [driverId])).rows as { token: string }[];

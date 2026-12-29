@@ -68,7 +68,8 @@ describeDb('push водителю', () => {
     expect(sent[0].data.sum).toMatch(/^\d{1,3}( \d{3})+$/);
     await orders.refuse(o.id, near);
     await quiet();
-    expect(seen()).toEqual(['near:taxi_offer', 'near:taxi_stop', 'far-:taxi_offer']);
+    expect(seen()).toEqual(expect.arrayContaining(['near:taxi_stop', 'far-:taxi_offer']));
+    expect(sent).toHaveLength(3);
   });
 
   it('принял сам — звонок снимается, «назначен» не приходит; отмена предложенного снимает звонок', async () => {
@@ -91,6 +92,14 @@ describeDb('push водителю', () => {
     await orders.assign(o.id, far);
     await quiet();
     expect(seen()).toEqual(['far-:taxi_given']);
+    // тому, кому заказ уже предложен, но он не ответил
+    sent.length = 0;
+    await db.query('UPDATE drivers SET busy_order_id=NULL');
+    const offered = await create();
+    await quiet();
+    await orders.assign(offered.id, offered.driver!.id);
+    await quiet();
+    expect(seen().slice(-1)[0]).toMatch(/taxi_given$/);
   });
 
   it('телефон без приложения забывается; вошёл другой водитель — телефон его; без ключа тишина', async () => {
