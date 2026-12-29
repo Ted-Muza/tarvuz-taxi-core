@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers
 import { timingSafeEqual } from 'crypto';
 import { Public, Roles, Who } from '../auth/auth.guard';
 import { Principal } from '../auth/auth.service';
-import { CallsService } from '../taxi/calls';
+import { CALL_KINDS, CallKind, CallsService } from '../taxi/calls';
 
 const serviceOf = (who: Principal, given?: unknown) => {
   const id = Number(given ?? who.serviceId);
@@ -13,7 +13,8 @@ const serviceOf = (who: Principal, given?: unknown) => {
 
 /**
  * Звонки на короткий номер. АТС сообщает о звонке (POST /calls/event), операторская показывает карточку звонящего
- * с двумя кнопками: «Такси» и «Доставка».
+ * с тремя кнопками: «Такси», «Доставка» и «Услуга» (мастер, грузовые, трезвый водитель, Дед Мороз: заявку оператор
+ * записывает в админке суперапа).
  *
  * Ключ АТС отдельный (CALLS_KEY, не короче 24 знаков, заголовок x-calls-key): он умеет только сообщать о звонках,
  * общий служебный ключ телефонии не отдаётся. Пока ключа нет, приём звонков закрыт.
@@ -36,18 +37,18 @@ export class CallsController {
     return { ok: !!this.calls.event({ id: body?.id, phone: body?.phone, state: body?.state, line: body?.line, serviceId }) };
   }
 
-  /** Звонки, которые никто ещё не взял, и адрес операторской доставки. */
+  /** Звонки, которые никто ещё не взял, и адреса операторской доставки и админки суперапа (заявки на услуги). */
   @Roles('operator')
   @Get()
   list(@Who() who: Principal, @Query('serviceId') serviceId?: string) {
-    return { calls: this.calls.active(serviceOf(who, serviceId)), deliveryUrl: (process.env.DELIVERY_ADMIN_URL || 'https://admin.tarvuzgo.uz').replace(/\/+$/, '') };
+    return { calls: this.calls.active(serviceOf(who, serviceId)), deliveryUrl: (process.env.DELIVERY_ADMIN_URL || 'https://admin.tarvuzgo.uz').replace(/\/+$/, ''), servicesUrl: (process.env.SERVICES_ADMIN_URL || 'https://admin.tarvuztaxi.uz').replace(/\/+$/, '') };
   }
 
   @Roles('operator')
   @HttpCode(200)
   @Post(':id/take')
   take(@Who() who: Principal, @Param('id') id: string, @Body() body: { as?: string; serviceId?: number }) {
-    if (body?.as !== 'taxi' && body?.as !== 'delivery') throw new BadRequestException('as: taxi или delivery');
-    return { ok: this.calls.take(id, who.id, body.as, serviceOf(who, body?.serviceId)) };
+    if (!CALL_KINDS.includes(body?.as as CallKind)) throw new BadRequestException('as: taxi, delivery или service');
+    return { ok: this.calls.take(id, who.id, body.as as CallKind, serviceOf(who, body?.serviceId)) };
   }
 }

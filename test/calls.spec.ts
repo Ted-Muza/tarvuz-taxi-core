@@ -22,7 +22,14 @@ describe('звонки', () => {
     expect(c.take(id, 7, 'taxi', 1)).toBe(true);
     expect(c.active(1, T)).toEqual([]);
     expect(c.take(id, 8, 'delivery', 1)).toBe(false);
+    expect(c.take(id, 8, 'service', 1)).toBe(false);
     expect(c.take(id, 7, 'taxi', 2)).toBe(false);
+  });
+  it('звонок за услугой (мастер, Дед Мороз) берётся так же, как такси и доставка', () => {
+    const c = make();
+    const id = c.event({ phone: '901112233', serviceId: 1 }, T)!.id;
+    expect(c.take(id, 7, 'service', 1)).toBe(true);
+    expect(c.active(1, T)).toEqual([]);
   });
   it('тот же номер звонит снова: это новый звонок, его снова видно', () => {
     const c = make();

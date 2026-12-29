@@ -302,6 +302,13 @@ describeDb('операторская в окне браузера', () => {
     expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998907770022');
     await new Promise((r) => setTimeout(r, 1300));
     expect(w.document.querySelector('.call')).toBeNull(); // взятый звонок не возвращается
+    // третий вид: услуга исполнителя (мастер, грузовые, трезвый водитель, Дед Мороз) — заявка в админке суперапа
+    await ring({ id: 'c3', phone: '+998907770033' });
+    await until(() => w.document.querySelector('.call [data-c="service"]'), 'третий звонок');
+    w.document.querySelector('.call [data-c="service"]').click();
+    expect(opened.pop()).toBe('https://admin.tarvuztaxi.uz/jobs?phone=%2B998907770033');
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(w.document.querySelector('.call')).toBeNull();
     key('Escape');
     delete process.env.CALLS_KEY;
   });

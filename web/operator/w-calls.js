@@ -1,6 +1,6 @@
-// Звонок: карточка звонящего поверх всех окон. Один щелчок открывает такси или доставку, номер уже вписан.
+// Звонок: карточка звонящего поверх всех окон. Один щелчок открывает такси, доставку или заявку на услугу, номер уже вписан.
 // Пока АТС не подключена, список звонков пуст и карточка не появляется; переход «Доставка» из окна заказа работает и без неё.
-let deliveryUrl = 'https://admin.tarvuzgo.uz', callsTimer = null, callCards = new Map(), callsSig = '';
+let deliveryUrl = 'https://admin.tarvuzgo.uz', servicesUrl = 'https://admin.tarvuztaxi.uz', callsTimer = null, callCards = new Map(), callsSig = '';
 
 /** Операторская доставки с новым заказом на этот номер. Номер ещё и копируется: если там поле пустое, его вставляют Ctrl+V. */
 function openDelivery(phone) {
@@ -10,11 +10,19 @@ function openDelivery(phone) {
   if (p) toast(tr('Доставка открыта, номер скопирован: ', 'Yetkazib berish ochildi, raqam nusxalandi: ') + p);
 }
 
+/** Заявка на услугу (мастер, грузовые, трезвый водитель, Дед Мороз) в админке суперапа, номер звонящего уже вписан. */
+function openService(phone) {
+  const p = String(phone || '').trim();
+  if (p) { try { navigator.clipboard?.writeText(p).catch(() => {}); } catch { /* буфер закрыт */ } }
+  window.open(servicesUrl + '/jobs' + (p ? '?phone=' + encodeURIComponent(p) : ''), '_blank');
+  if (p) toast(tr('Заявка на услугу открыта, номер скопирован: ', 'Xizmat arizasi ochildi, raqam nusxalandi: ') + p);
+}
+
 async function takeCall(id, as) {
   const c = callCards.get(id); if (!c) return;
   callCards.delete(id); drawCalls();
   // окно открывается сразу по щелчку: после ответа сервера браузер счёл бы его непрошеным и не пустил
-  const w = as === 'taxi' ? openWin('order', c.phone ? { phone: c.phone } : {}) : openDelivery(c.phone);
+  const w = as === 'taxi' ? openWin('order', c.phone ? { phone: c.phone } : {}) : as === 'service' ? openService(c.phone) : openDelivery(c.phone);
   const r = await api(`calls/${encodeURIComponent(id)}/take`, 'POST', { as, serviceId: sid }).catch(() => null);
   if (r && !r.ok && w?.id) WM.close(w.id, true); // второй такой же заказ не нужен
   if (r && !r.ok) toast(tr('Этот звонок уже взял другой оператор', 'Bu qo‘ng‘iroqni boshqa operator oldi'), true);
@@ -38,7 +46,7 @@ function drawCalls() {
       <div>${!k ? '' : k.known ? `<b>${esc(k.name || tr('Без имени', 'Ismsiz'))}</b>${k.category === 'black' ? ` · <b style="color:var(--redd)">${tr('ЧЁРНЫЙ СПИСОК', 'QORA RO‘YXAT')}</b>` : ''} <span class="mute">· ${tr('выполнено заказов', 'bajarilgan buyurtma')}: ${k.orders.done}</span>` : `<b>${tr('Новый клиент', 'Yangi mijoz')}</b>`}</div>
       ${k?.activeOrder ? `<div style="color:var(--redd);font-weight:700">${tr('Уже есть заказ такси №', 'Faol taksi buyurtmasi №')} ${k.activeOrder.id}</div>` : ''}
       ${last ? `<div class="mute">${tr('Последняя поездка', 'Oxirgi safar')}: ${esc(last.pickup)}${last.destination ? ' → ' + esc(last.destination) : ''}</div>` : ''}
-      <div class="callb"><button class="btn" data-c="taxi">${tr('Такси', 'Taksi')}${i ? '' : ' <small>Alt+1</small>'}</button><button class="btn dark" data-c="delivery">${tr('Доставка', 'Yetkazish')}${i ? '' : ' <small>Alt+2</small>'}</button></div>
+      <div class="callb"><button class="btn" data-c="taxi">${tr('Такси', 'Taksi')}${i ? '' : ' <small>Alt+1</small>'}</button><button class="btn dark" data-c="delivery">${tr('Доставка', 'Yetkazish')}${i ? '' : ' <small>Alt+2</small>'}</button><button class="btn dark" data-c="service">${tr('Услуга', 'Xizmat')}${i ? '' : ' <small>Alt+3</small>'}</button></div>
     </div>`;
   }).join('');
 }
@@ -49,14 +57,14 @@ $('calls').addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (!e.altKey || !callCards.size || $('app').style.display === 'none') return;
-  const as = { Digit1: 'taxi', Digit2: 'delivery' }[e.code] || { 1: 'taxi', 2: 'delivery' }[e.key];
+  const as = { Digit1: 'taxi', Digit2: 'delivery', Digit3: 'service' }[e.code] || { 1: 'taxi', 2: 'delivery', 3: 'service' }[e.key];
   if (as) { e.preventDefault(); takeCall([...callCards.keys()][0], as); }
 });
 
 async function pollCalls() {
   const r = await api('calls?serviceId=' + sid).catch(() => null);
   if (!r) return;
-  deliveryUrl = r.deliveryUrl || deliveryUrl;
+  deliveryUrl = r.deliveryUrl || deliveryUrl; servicesUrl = r.servicesUrl || servicesUrl;
   const next = new Map();
   for (const c of r.calls) {
     const old = callCards.get(c.id);
@@ -71,5 +79,5 @@ async function pollCalls() {
   callCards = next; drawCalls();
 }
 /** Карточки звонков показывает главное окно; в окне, вынесенном на второй монитор, их нет, чтобы не было двух одинаковых. */
-function startCalls() { clearInterval(callsTimer); if (SOLO) { api('calls?serviceId=' + sid).then((r) => { deliveryUrl = r.deliveryUrl || deliveryUrl; }).catch(() => {}); return; } pollCalls(); callsTimer = setInterval(pollCalls, 1000); }
+function startCalls() { clearInterval(callsTimer); if (SOLO) { api('calls?serviceId=' + sid).then((r) => { deliveryUrl = r.deliveryUrl || deliveryUrl; servicesUrl = r.servicesUrl || servicesUrl; }).catch(() => {}); return; } pollCalls(); callsTimer = setInterval(pollCalls, 1000); }
 function stopCalls() { clearInterval(callsTimer); callCards = new Map(); callsSig = ''; $('calls').innerHTML = ''; }

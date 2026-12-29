@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { normPhone } from './orders.service';
 
 export type CallState = 'ringing' | 'answered' | 'ended';
+/** Что нужно звонящему: такси, доставка или услуга исполнителя (мастер, грузовые, трезвый водитель, Дед Мороз). */
+export const CALL_KINDS = ['taxi', 'delivery', 'service'] as const;
+export type CallKind = (typeof CALL_KINDS)[number];
 export interface Call {
   /** номер звонка у АТС; если она его не даёт, звонки различаются по телефону */
   id: string;
@@ -14,9 +17,9 @@ export interface Call {
   at: number;
   /** когда АТС сообщала о нём последний раз */
   heard: number;
-  /** оператор уже открыл по этому звонку такси или доставку: у остальных карточка убирается */
+  /** оператор уже открыл по этому звонку такси, доставку или услугу: у остальных карточка убирается */
   takenBy: number | null;
-  takenAs: 'taxi' | 'delivery' | null;
+  takenAs: CallKind | null;
 }
 
 /** Столько живёт звонок, о конце которого АТС не сообщила. */
@@ -76,7 +79,7 @@ export class CallsService {
   }
 
   /** Оператор взял звонок. false: его уже взял другой или звонка больше нет. */
-  take(id: string, staffId: number, as: 'taxi' | 'delivery', serviceId: number): boolean {
+  take(id: string, staffId: number, as: CallKind, serviceId: number): boolean {
     const c = this.calls.get(id);
     if (!c || c.serviceId !== serviceId || (c.takenBy != null && c.takenBy !== staffId)) return false;
     c.takenBy = staffId;

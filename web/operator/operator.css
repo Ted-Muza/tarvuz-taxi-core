@@ -190,7 +190,7 @@ table.g.fit td .mute{white-space:normal}
 .callh .x{margin-left:auto;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--mute);width:30px;height:30px}
 .callp{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
 .callb{display:flex;gap:8px;margin-top:6px}
-.callb .btn{flex:1;height:46px;font-size:16px}
+.callb .btn{flex:1;height:46px;font-size:15px;padding:0 6px;white-space:nowrap}
 .callb small{margin-left:6px;font-weight:500;opacity:.75;font-size:11px}
 .seg.kind button{min-width:86px}
 @media (prefers-reduced-motion:reduce){.call.ringing .dot{animation:none}}
