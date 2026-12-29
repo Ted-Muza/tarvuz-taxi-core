@@ -380,9 +380,10 @@ export class OrdersService {
     const id = await this.db.tx(async (db) => {
       // прежний заказ блокируется раньше водителя, как и во всех других действиях: иначе два действия могли бы ждать друг друга
       if (body?.continueOf != null) await db.query('SELECT 1 FROM orders WHERE id=$1 FOR UPDATE', [Number(body.continueOf)]);
-      const d = (await db.query('SELECT service_id, group_id, active, online, busy_order_id, next_order_id, balance FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+      const d = (await db.query('SELECT service_id, group_id, active, online, on_break, break_reason, busy_order_id, next_order_id, balance FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
       if (!d || !d.active) throw new NotFoundException('водитель не найден');
       if (!d.online) throw new ConflictException('сначала выйдите на линию');
+      if (d.on_break && d.break_reason === 'delivery') throw new ConflictException('сначала закончите доставку');
       // клиент едет дальше, а следующий заказ уже встал на его место: пока к нему не приехали, он снова становится следующим
       const waits = d.busy_order_id != null && d.next_order_id == null && body?.continueOf != null
         && (await db.query(`SELECT 1 FROM orders WHERE id=$1 AND state='assigned'`, [d.busy_order_id])).rowCount;
