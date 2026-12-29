@@ -35,6 +35,18 @@ describe('звонки', () => {
     c.take(id, 7, 'taxi', 1);
     c.event({ phone: '901112233', serviceId: 1 }, T + 320_000);
     expect(c.active(1, T + 320_000)).toHaveLength(1);
+    // а долгий гудок, о котором АТС напоминает, взятую карточку не возвращает
+    c.take(id, 7, 'taxi', 1);
+    for (let s = 340; s < 480; s += 20) c.event({ phone: '901112233', serviceId: 1 }, T + s * 1000);
+    expect(c.active(1, T + 480_000)).toEqual([]);
+  });
+  it('два звонка сразу: первым стоит тот, на который ответили', () => {
+    const c = make();
+    c.event({ id: 'a', phone: '901112233', serviceId: 1 }, T);
+    c.event({ id: 'b', phone: '901112244', serviceId: 1 }, T + 100);
+    expect(c.active(1, T + 200).map((x) => x.id)).toEqual(['1:a', '1:b']);
+    c.event({ id: 'b', state: 'answered', serviceId: 1 }, T + 300);
+    expect(c.active(1, T + 400).map((x) => x.id)).toEqual(['1:b', '1:a']);
   });
   it('скрытый номер показывается, если АТС дала номер звонка; без того и другого показывать нечего', () => {
     const c = make();

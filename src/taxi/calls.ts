@@ -12,6 +12,8 @@ export interface Call {
   /** на какую линию или какому оператору звонят (как сообщила АТС) */
   line: string | null;
   at: number;
+  /** когда АТС сообщала о нём последний раз */
+  heard: number;
   /** оператор уже открыл по этому звонку такси или доставку: у остальных карточка убирается */
   takenBy: number | null;
   takenAs: 'taxi' | 'delivery' | null;
@@ -45,7 +47,7 @@ export class CallsService {
     const was = this.calls.get(id);
     // тот же телефон после законченного звонка — это новый звонок; если АТС о конце не сообщает и номера звонка не даёт,
     // то и новый гудок через минуту после прошлого сообщения
-    const again = was && state !== 'ended' && (was.state === 'ended' || (!given && state === 'ringing' && now - was.at > 60_000));
+    const again = was && state !== 'ended' && (was.state === 'ended' || (!given && state === 'ringing' && now - was.heard > 60_000));
     const same = was && !again ? was : null;
     if (!same && state === 'ended') return null; // конец звонка, о начале которого не знаем
     const call: Call = {
@@ -56,10 +58,11 @@ export class CallsService {
       state: same?.state === 'answered' && state === 'ringing' ? 'answered' : state,
       line: e.line == null ? (same?.line ?? null) : String(e.line).slice(0, 40),
       at: same && same.state === state ? same.at : now,
+      heard: now,
       takenBy: same?.takenBy ?? null,
       takenAs: same?.takenAs ?? null,
     };
-    this.calls.delete(id);
+    if (!same) this.calls.delete(id); // новый звонок встаёт в конец, идущий своего места не меняет
     this.calls.set(id, call);
     this.clean(now);
     return call;
@@ -67,7 +70,9 @@ export class CallsService {
 
   active(serviceId: number, now = Date.now()): Call[] {
     this.clean(now);
-    return [...this.calls.values()].filter((c) => c.serviceId === serviceId && c.takenBy == null);
+    return [...this.calls.values()].filter((c) => c.serviceId === serviceId && c.takenBy == null)
+      // тот, с кем оператор уже говорит, первый: на него действуют Alt+1 и Alt+2
+      .sort((a, b) => Number(b.state === 'answered') - Number(a.state === 'answered'));
   }
 
   /** Оператор взял звонок. false: его уже взял другой или звонка больше нет. */
@@ -80,7 +85,7 @@ export class CallsService {
   }
 
   private clean(now: number) {
-    for (const [k, c] of this.calls) if (now - c.at > (c.state === 'ended' ? ENDED_MS : FORGET_MS)) this.calls.delete(k);
+    for (const [k, c] of this.calls) if (now - c.heard > (c.state === 'ended' ? ENDED_MS : FORGET_MS)) this.calls.delete(k);
     while (this.calls.size > MAX) this.calls.delete(this.calls.keys().next().value as string);
   }
 }

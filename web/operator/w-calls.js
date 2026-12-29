@@ -6,7 +6,7 @@ let deliveryUrl = 'https://admin.tarvuzgo.uz', callsTimer = null, callCards = ne
 function openDelivery(phone) {
   const p = String(phone || '').trim();
   if (p) { try { navigator.clipboard?.writeText(p).catch(() => {}); } catch { /* буфер закрыт */ } }
-  window.open(deliveryUrl + '/orders/new' + (p ? '?phone=' + encodeURIComponent(p) : ''), 'tarvuz-go');
+  window.open(deliveryUrl + '/orders/new' + (p ? '?phone=' + encodeURIComponent(p) : ''), '_blank'); // каждый раз новая вкладка: начатый там заказ не стирается
   if (p) toast(tr('Доставка открыта, номер скопирован: ', 'Yetkazib berish ochildi, raqam nusxalandi: ') + p);
 }
 
@@ -14,8 +14,9 @@ async function takeCall(id, as) {
   const c = callCards.get(id); if (!c) return;
   callCards.delete(id); drawCalls();
   // окно открывается сразу по щелчку: после ответа сервера браузер счёл бы его непрошеным и не пустил
-  if (as === 'taxi') openWin('order', c.phone ? { phone: c.phone } : {}); else openDelivery(c.phone);
+  const w = as === 'taxi' ? openWin('order', c.phone ? { phone: c.phone } : {}) : openDelivery(c.phone);
   const r = await api(`calls/${encodeURIComponent(id)}/take`, 'POST', { as, serviceId: sid }).catch(() => null);
+  if (r && !r.ok && w?.id) WM.close(w.id, true); // второй такой же заказ не нужен
   if (r && !r.ok) toast(tr('Этот звонок уже взял другой оператор', 'Bu qo‘ng‘iroqni boshqa operator oldi'), true);
 }
 
@@ -23,6 +24,7 @@ async function takeCall(id, as) {
 const callPhone = (p) => String(p).replace(/^\+998(\d\d)(\d{3})(\d\d)(\d\d)$/, '+998 $1 $2 $3 $4');
 const callsHidden = new Set();
 function drawCalls() {
+  if (mouseHeld()) return; // кнопку не подменяем под рукой: нарисуется при следующем опросе
   const list = [...callCards.values()];
   const sig = JSON.stringify([LANG, list.map((c) => [c.id, c.state, c.phone, c.info])]);
   if (sig === callsSig) return;
@@ -69,5 +71,5 @@ async function pollCalls() {
   callCards = next; drawCalls();
 }
 /** Карточки звонков показывает главное окно; в окне, вынесенном на второй монитор, их нет, чтобы не было двух одинаковых. */
-function startCalls() { clearInterval(callsTimer); if (SOLO) return; pollCalls(); callsTimer = setInterval(pollCalls, 1000); }
-function stopCalls() { clearInterval(callsTimer); callCards = new Map(); drawCalls(); }
+function startCalls() { clearInterval(callsTimer); if (SOLO) { api('calls?serviceId=' + sid).then((r) => { deliveryUrl = r.deliveryUrl || deliveryUrl; }).catch(() => {}); return; } pollCalls(); callsTimer = setInterval(pollCalls, 1000); }
+function stopCalls() { clearInterval(callsTimer); callCards = new Map(); callsSig = ''; $('calls').innerHTML = ''; }
