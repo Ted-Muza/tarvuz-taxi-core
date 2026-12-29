@@ -14,7 +14,8 @@ function openDelivery(phone) {
 function openService(phone) {
   const p = String(phone || '').trim();
   if (p) { try { navigator.clipboard?.writeText(p).catch(() => {}); } catch { /* буфер закрыт */ } }
-  window.open(servicesUrl + '/jobs' + (p ? '?phone=' + encodeURIComponent(p) : ''), '_blank');
+  // одна и та же вкладка на все звонки: вход в админку держится во вкладке, а новый номер приходит сменой адреса
+  window.open(servicesUrl + '/#/jobs' + (p ? '?phone=' + encodeURIComponent(p) : ''), 'tarvuz-services');
   if (p) toast(tr('Заявка на услугу открыта, номер скопирован: ', 'Xizmat arizasi ochildi, raqam nusxalandi: ') + p);
 }
 

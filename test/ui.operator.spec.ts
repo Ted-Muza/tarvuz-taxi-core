@@ -306,7 +306,7 @@ describeDb('операторская в окне браузера', () => {
     await ring({ id: 'c3', phone: '+998907770033' });
     await until(() => w.document.querySelector('.call [data-c="service"]'), 'третий звонок');
     w.document.querySelector('.call [data-c="service"]').click();
-    expect(opened.pop()).toBe('https://admin.tarvuztaxi.uz/jobs?phone=%2B998907770033');
+    expect(opened.pop()).toBe('https://admin.tarvuztaxi.uz/#/jobs?phone=%2B998907770033');
     await new Promise((r) => setTimeout(r, 1300));
     expect(w.document.querySelector('.call')).toBeNull();
     key('Escape');
