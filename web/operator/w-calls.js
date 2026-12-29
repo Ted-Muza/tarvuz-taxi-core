@@ -19,6 +19,8 @@ async function takeCall(id, as) {
   if (r && !r.ok) toast(tr('Этот звонок уже взял другой оператор', 'Bu qo‘ng‘iroqni boshqa operator oldi'), true);
 }
 
+/** +998901112233 → +998 90 111 22 33: так номер читают вслух. */
+const callPhone = (p) => String(p).replace(/^\+998(\d\d)(\d{3})(\d\d)(\d\d)$/, '+998 $1 $2 $3 $4');
 const callsHidden = new Set();
 function drawCalls() {
   const list = [...callCards.values()];
@@ -30,7 +32,7 @@ function drawCalls() {
     const last = k?.history?.[0];
     return `<div class="call ${c.state}" data-id="${esc(c.id)}">
       <div class="callh"><span class="dot"></span><b>${st}</b>${c.line ? `<span class="mute">${esc(c.line)}</span>` : ''}<button class="x" data-c="hide" title="${tr('Убрать', 'Olib tashlash')}">×</button></div>
-      <div class="callp">${esc(c.phone || tr('Номер скрыт', 'Raqam yashirilgan'))}</div>
+      <div class="callp">${esc(c.phone ? callPhone(c.phone) : tr('Номер скрыт', 'Raqam yashirilgan'))}</div>
       <div>${!k ? '' : k.known ? `<b>${esc(k.name || tr('Без имени', 'Ismsiz'))}</b>${k.category === 'black' ? ` · <b style="color:var(--redd)">${tr('ЧЁРНЫЙ СПИСОК', 'QORA RO‘YXAT')}</b>` : ''} <span class="mute">· ${tr('выполнено заказов', 'bajarilgan buyurtma')}: ${k.orders.done}</span>` : `<b>${tr('Новый клиент', 'Yangi mijoz')}</b>`}</div>
       ${k?.activeOrder ? `<div style="color:var(--redd);font-weight:700">${tr('Уже есть заказ такси №', 'Faol taksi buyurtmasi №')} ${k.activeOrder.id}</div>` : ''}
       ${last ? `<div class="mute">${tr('Последняя поездка', 'Oxirgi safar')}: ${esc(last.pickup)}${last.destination ? ' → ' + esc(last.destination) : ''}</div>` : ''}

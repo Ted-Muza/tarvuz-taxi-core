@@ -191,6 +191,6 @@ table.g.fit td .mute{white-space:normal}
 .callp{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
 .callb{display:flex;gap:8px;margin-top:6px}
 .callb .btn{flex:1;height:46px;font-size:16px}
-.callb small{font-weight:500;opacity:.75;font-size:11px}
+.callb small{margin-left:6px;font-weight:500;opacity:.75;font-size:11px}
 .seg.kind button{min-width:86px}
 @media (prefers-reduced-motion:reduce){.call.ringing .dot{animation:none}}

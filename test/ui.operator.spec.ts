@@ -283,23 +283,23 @@ describeDb('операторская в окне браузера', () => {
   it('звонок: карточка звонящего, «Такси» открывает новый заказ с номером, «Доставка» — операторскую доставки', async () => {
     process.env.CALLS_KEY = 'k'.repeat(32);
     const ring = (body: object, key = 'k'.repeat(32)) => fetch(`${base}/api/v1/calls/event`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-calls-key': key }, body: JSON.stringify({ serviceId, ...body }) });
-    expect((await ring({ phone: '901112233' }, 'не тот ключ')).status).toBe(401);
+    expect((await ring({ phone: '907770011' }, 'wrong-key')).status).toBe(401);
     expect((await fetch(`${base}/api/v1/calls`)).status).toBe(401);
     const opened: string[] = [];
     w.open = (u: string) => { opened.push(u); return null; };
-    expect((await ring({ id: 'c1', phone: '90 111 22 33' })).status).toBe(200);
+    expect((await ring({ id: 'c1', phone: '90 777 00 11' })).status).toBe(200);
     await until(() => w.document.querySelector('.call.ringing') && /Новый клиент/.test(w.document.getElementById('calls').textContent), 'карточка звонка');
-    expect(w.document.querySelector('.callp').textContent).toBe('+998901112233');
+    expect(w.document.querySelector('.callp').textContent).toBe('+998 90 777 00 11');
     w.document.querySelector('.call [data-c="taxi"]').click();
-    await until(() => part('order', 'phone')?.value === '+998901112233', 'новый заказ с номером');
+    await until(() => part('order', 'phone')?.value === '+998907770011', 'новый заказ с номером');
     expect(w.document.querySelector('.call')).toBeNull();
     // передумал: из окна заказа тот же номер уходит в доставку
     part('order', 'toGo').click();
-    expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998901112233');
-    await ring({ id: 'c2', phone: '+998904445566' });
+    expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998907770011');
+    await ring({ id: 'c2', phone: '+998907770022' });
     await until(() => w.document.querySelector('.call'), 'второй звонок');
     w.document.querySelector('.call [data-c="delivery"]').click();
-    expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998904445566');
+    expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998907770022');
     await new Promise((r) => setTimeout(r, 1300));
     expect(w.document.querySelector('.call')).toBeNull(); // взятый звонок не возвращается
     key('Escape');
