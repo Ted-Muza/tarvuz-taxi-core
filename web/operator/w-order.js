@@ -299,7 +299,9 @@ function orderCard(win, id) {
       const extra = {}, was = [...(o.surcharges || []).map((x) => x.name), ...(o.requiredAttrs || [])];
       if (early(o) && (ed.apt || ed.from.trim() !== (o.pickup.text || ''))) {
         if (!ed.from.trim()) return void toast(tr('Укажите адрес подачи', 'Olib ketish manzilini kiriting'), true);
-        extra.pickup = { text: ed.from.trim(), ...(ed.apt || {}) };
+        // поправили только слова: прежняя точка остаётся, если оператор это подтвердит; без точки заказ некому предложить
+        const keep = !ed.apt && o.pickup.lat != null && confirm(tr('Новая точка на карте не выбрана. Оставить прежнюю точку подачи?', 'Xaritada yangi nuqta tanlanmagan. Avvalgi olib ketish nuqtasi qolsinmi?'));
+        extra.pickup = { text: ed.from.trim(), ...(ed.apt || (keep ? { lat: o.pickup.lat, lon: o.pickup.lon } : {})) };
       }
       if (early(o) && (was.some((n) => !ed.attrs.has(n)) || [...ed.attrs].some((n) => !was.includes(n)))) extra.attributes = [...ed.attrs];
       done(() => api(`orders/${id}/edit`, 'POST', { ...extra, destination, comment: ed.comment, contactPhone: ed.contact, passenger: ed.pass }), tr('Заказ изменён, водитель видит правку', 'Buyurtma o‘zgartirildi, haydovchi ko‘radi'));
