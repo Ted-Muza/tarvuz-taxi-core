@@ -178,3 +178,19 @@ tr.m-with_client td{background:#FDEDEE}tr.m-to_client td{background:#EEF5FF}tr.m
 table.g.fit{width:100%}
 table.g.fit td{white-space:normal;height:auto;overflow-wrap:anywhere}
 table.g.fit td .mute{white-space:normal}
+/* звонок: карточка поверх всех окон, справа вверху */
+#calls{position:fixed;right:14px;top:56px;z-index:9000;display:flex;flex-direction:column;gap:10px;width:340px}
+#calls:empty{display:none}
+.call{background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 10px 34px rgba(10,30,20,.28);border:2px solid var(--g);display:flex;flex-direction:column;gap:5px}
+.call.ended{border-color:var(--bd)}
+.callh{display:flex;align-items:center;gap:8px}
+.callh .dot{width:10px;height:10px;border-radius:50%;background:#1B8A3E}
+.call.ringing .dot{animation:connblink .6s ease-in-out infinite alternate}
+.call.ended .dot{background:#8A9690}
+.callh .x{margin-left:auto;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--mute);width:30px;height:30px}
+.callp{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.callb{display:flex;gap:8px;margin-top:6px}
+.callb .btn{flex:1;height:46px;font-size:16px}
+.callb small{font-weight:500;opacity:.75;font-size:11px}
+.seg.kind button{min-width:86px}
+@media (prefers-reduced-motion:reduce){.call.ringing .dot{animation:none}}

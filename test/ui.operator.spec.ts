@@ -17,7 +17,7 @@ import { seed } from '../src/db/seed';
  * Карты в этом окне нет (её библиотека сюда не загружается): заодно видно, что без карты операторская не ломается.
  */
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
-const FILES = ['shared/common.js', 'operator/wm.js', 'operator/w-orders.js', 'operator/w-order.js', 'operator/w-map.js', 'operator/w-crews.js', 'operator/w-track.js', 'operator/operator.js'];
+const FILES = ['shared/common.js', 'operator/wm.js', 'operator/w-orders.js', 'operator/w-order.js', 'operator/w-map.js', 'operator/w-crews.js', 'operator/w-track.js', 'operator/w-calls.js', 'operator/operator.js'];
 
 describeDb('операторская в окне браузера', () => {
   let app: INestApplication;
@@ -278,6 +278,32 @@ describeDb('операторская в окне браузера', () => {
     expect([...win('track').querySelectorAll('[data-pre]')].filter((b: any) => b.className.includes('on'))).toHaveLength(0); // свой отрезок: ни одна готовая кнопка не нажата
     win('track').querySelector('[data-pre="h24"]').click();
     await until(() => part('track', 'sum').textContent.includes('6,6'), 'последние 24 часа');
+  });
+
+  it('звонок: карточка звонящего, «Такси» открывает новый заказ с номером, «Доставка» — операторскую доставки', async () => {
+    process.env.CALLS_KEY = 'k'.repeat(32);
+    const ring = (body: object, key = 'k'.repeat(32)) => fetch(`${base}/api/v1/calls/event`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-calls-key': key }, body: JSON.stringify({ serviceId, ...body }) });
+    expect((await ring({ phone: '901112233' }, 'не тот ключ')).status).toBe(401);
+    expect((await fetch(`${base}/api/v1/calls`)).status).toBe(401);
+    const opened: string[] = [];
+    w.open = (u: string) => { opened.push(u); return null; };
+    expect((await ring({ id: 'c1', phone: '90 111 22 33' })).status).toBe(200);
+    await until(() => w.document.querySelector('.call.ringing') && /Новый клиент/.test(w.document.getElementById('calls').textContent), 'карточка звонка');
+    expect(w.document.querySelector('.callp').textContent).toBe('+998901112233');
+    w.document.querySelector('.call [data-c="taxi"]').click();
+    await until(() => part('order', 'phone')?.value === '+998901112233', 'новый заказ с номером');
+    expect(w.document.querySelector('.call')).toBeNull();
+    // передумал: из окна заказа тот же номер уходит в доставку
+    part('order', 'toGo').click();
+    expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998901112233');
+    await ring({ id: 'c2', phone: '+998904445566' });
+    await until(() => w.document.querySelector('.call'), 'второй звонок');
+    w.document.querySelector('.call [data-c="delivery"]').click();
+    expect(opened.pop()).toBe('https://admin.tarvuzgo.uz/orders/new?phone=%2B998904445566');
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(w.document.querySelector('.call')).toBeNull(); // взятый звонок не возвращается
+    key('Escape');
+    delete process.env.CALLS_KEY;
   });
 
   it('связь с сервером пропала: вверху появляется заметная надпись со временем последних данных, вернулась — исчезает', async () => {

@@ -26,7 +26,7 @@ function orderNew(win, p) {
   win.body.innerHTML = `
     <div class="ocols">
       <div class="ocol form">
-        <div class="orow"><span class="tag" data-uz="MIJOZ · TAKSI">КЛИЕНТ · ТАКСИ</span><span class="mute" data-uz="qo‘ng‘iroq qilayotgan raqamni kiriting">введите номер звонящего</span></div>
+        <div class="orow"><div class="seg kind"><button class="on" type="button" data-uz="Taksi">Такси</button><button type="button" data-r="toGo" data-uz="Yetkazish" title="Открыть этот номер в операторской доставки">Доставка</button></div><span class="mute" data-uz="qo‘ng‘iroq qilayotgan raqamni kiriting">введите номер звонящего</span></div>
         <input data-r="phone" class="big" placeholder="+998 90 123 45 67" inputmode="tel" autocomplete="off">
         <label class="f"><span data-uz="Mijoz ismi">Имя клиента</span><input data-r="name" autocomplete="off"></label>
         <label class="f"><span><span data-uz="Qayerdan">Откуда</span> <span data-r="a-st"></span></span>
@@ -178,6 +178,8 @@ function orderNew(win, p) {
   $w('pickA').addEventListener('click', (e) => { e.preventDefault(); pick = 'A'; toast(tr('Нажмите на карте место подачи', 'Xaritada olib ketish joyini bosing')); });
   $w('pickB').addEventListener('click', (e) => { e.preventDefault(); pick = 'B'; toast(tr('Нажмите на карте место назначения', 'Xaritada boradigan joyni bosing')); });
   $w('at').addEventListener('change', est);
+  // клиент просит доставку: тот же номер одним щелчком уходит в операторскую доставки
+  $w('toGo').addEventListener('click', (e) => { e.preventDefault(); openDelivery($w('phone').value); });
   $w('clear').addEventListener('click', clearForm);
   $w('cancel').addEventListener('click', () => WM.close(win.id));
   $w('go').addEventListener('click', create);

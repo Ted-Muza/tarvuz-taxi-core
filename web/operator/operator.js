@@ -135,6 +135,7 @@ initLogin(['admin', 'operator'], async () => {
     if (WM.has('orders')) WM.focus('orders');
   }
   booted = true;
+  startCalls();
 });
-window.onLogout = () => { clearInterval(timer); booted = false; WM.closeAll(); tell({ t: 'logout' }); if (SOLO) window.close(); };
+window.onLogout = () => { clearInterval(timer); stopCalls(); booted = false; WM.closeAll(); tell({ t: 'logout' }); if (SOLO) window.close(); };
 window.onLang = () => { relabel(); tell({ t: 'lang', lang: LANG }); };
