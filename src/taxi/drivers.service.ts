@@ -133,7 +133,7 @@ export class DriversService {
     const ok = (await this.db.query('SELECT id FROM crew_groups WHERE service_id=$1 AND id = ANY($2)', [d.service_id, ids])).rows.map((x) => x.id as number);
     if (ok.length !== ids.length) throw new BadRequestException('группа не найдена в службе водителя');
     await this.db.tx(async (db) => {
-      await db.query('DELETE FROM driver_groups WHERE driver_id=$1 AND NOT (group_id = ANY($2))', [driverId, ok]);
+      await db.query('DELETE FROM driver_groups WHERE driver_id=$1 AND granted AND NOT (group_id = ANY($2))', [driverId, ok]);
       for (const g of ok) await db.query('INSERT INTO driver_groups (driver_id, group_id) VALUES ($1,$2) ON CONFLICT (driver_id, group_id) DO UPDATE SET granted=true', [driverId, g]);
     });
     return { driverId, groups: await this.groupsOf(driverId) };

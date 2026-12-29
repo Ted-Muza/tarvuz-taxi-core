@@ -378,10 +378,15 @@ export class OrdersService {
     const num = (v: unknown, max: number) => (v != null && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= max ? Number(v) : null);
     const lat = num(body?.lat, 90), lon = num(body?.lon, 180);
     const id = await this.db.tx(async (db) => {
-      const d = (await db.query('SELECT service_id, group_id, active, online, busy_order_id, balance FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+      // прежний заказ блокируется раньше водителя, как и во всех других действиях: иначе два действия могли бы ждать друг друга
+      if (body?.continueOf != null) await db.query('SELECT 1 FROM orders WHERE id=$1 FOR UPDATE', [Number(body.continueOf)]);
+      const d = (await db.query('SELECT service_id, group_id, active, online, busy_order_id, next_order_id, balance FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
       if (!d || !d.active) throw new NotFoundException('водитель не найден');
       if (!d.online) throw new ConflictException('сначала выйдите на линию');
-      if (d.busy_order_id != null) throw new ConflictException('у вас уже есть заказ');
+      // клиент едет дальше, а следующий заказ уже встал на его место: пока к нему не приехали, он снова становится следующим
+      const waits = d.busy_order_id != null && d.next_order_id == null && body?.continueOf != null
+        && (await db.query(`SELECT 1 FROM orders WHERE id=$1 AND state='assigned'`, [d.busy_order_id])).rowCount;
+      if (d.busy_order_id != null && !waits) throw new ConflictException('у вас уже есть заказ');
       const rules = await this.rules(db, d.group_id);
       if (Number(d.balance) < rules.min_balance) throw new ConflictException(`баланс ниже ${rules.min_balance}: пополните счёт`);
       let groupId = d.group_id as number;
@@ -415,7 +420,7 @@ export class OrdersService {
       ).rows[0];
       await this.move(db, row.id, State.IN_TRIP, Actor.DRIVER, { actorId: driverId, driverId });
       await db.query('UPDATE orders SET assigned_at = now(), started_at = now() WHERE id=$1', [row.id]);
-      await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [driverId, row.id]);
+      await db.query('UPDATE drivers SET busy_order_id=$2, next_order_id=$3 WHERE id=$1', [driverId, row.id, waits ? d.busy_order_id : null]);
       return Number(row.id);
     });
     return this.announce(id);
@@ -485,6 +490,8 @@ export class OrdersService {
         orderId, dest.text, dest.lat, dest.lon, b.comment === undefined ? o.comment : text(b.comment, 500),
         b.contactPhone === undefined ? o.contact_phone : b.contactPhone ? normPhone(b.contactPhone) : null, b.passenger === undefined ? o.passenger : text(b.passenger, 80), estimate,
       ]);
+      // у заказа появилась или сменилась точка подачи: его снова есть кому предложить
+      if (b.pickup !== undefined && o.state === State.SEARCHING) await this.dispatch(db, orderId);
     });
   }
 
@@ -600,7 +607,7 @@ export class OrdersService {
     return rows
       .map((r) => ({ r, distanceM: from?.lat != null && from.lon != null && r.pickup_lat != null ? Math.round(haversineM(from.lat, from.lon, r.pickup_lat, r.pickup_lon)) : null }))
       .filter(({ r, distanceM }) => distanceM == null || distanceM <= ({ ...DISPATCH_DEFAULTS, ...(r.dispatch ?? {}) }).air_radius_m)
-      .map(({ r, distanceM }) => ({ id: Number(r.id), groupId: r.group_id, pickup: r.pickup_text, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), requiredAttrs: r.required_attrs, payMethod: r.pay_method, pickupAt: r.pickup_at,
+      .map(({ r, distanceM }) => ({ id: Number(r.id), groupId: r.group_id, pickup: r.pickup_text, lat: r.pickup_lat, lon: r.pickup_lon, destination: r.dest_text, estimate: r.estimate == null ? null : Number(r.estimate), requiredAttrs: r.required_attrs, payMethod: r.pay_method, pickupAt: r.pickup_at,
         // длина поездки по прямой с поправкой на дороги: водителю важно, куда и как далеко везти
         tripM: r.pickup_lat != null && r.dest_lat != null ? Math.round(haversineM(r.pickup_lat, r.pickup_lon, r.dest_lat, r.dest_lon) * ROAD_FACTOR) : null, distanceM, createdAt: r.created_at }));
   }
@@ -738,7 +745,7 @@ export class OrdersService {
       await db.query(
         `SELECT d.id, d.lat, d.lon, c.dest_lat, c.dest_lon FROM drivers d JOIN orders c ON c.id = d.busy_order_id
          WHERE EXISTS (SELECT 1 FROM driver_takes x WHERE x.driver_id = d.id AND x.group_id=$1)
-           AND d.active AND d.online AND d.next_order_id IS NULL AND c.state='in_trip' AND c.dest_lat IS NOT NULL AND d.lat IS NOT NULL
+           AND d.active AND d.online AND d.app_next AND d.next_order_id IS NULL AND c.state='in_trip' AND c.dest_lat IS NOT NULL AND d.lat IS NOT NULL
            AND d.seen_at > now() - interval '3 minutes' AND d.balance >= $2 AND d.attributes @> $3::text[] AND NOT (d.id = ANY($4::int[]))
          FOR UPDATE OF d SKIP LOCKED`,
         [o.group_id, rules.min_balance, o.required_attrs, o.refused_by],
@@ -763,7 +770,7 @@ export class OrdersService {
          FROM drivers d JOIN orders c ON c.id = d.busy_order_id AND c.state='in_trip' AND c.dest_lat IS NOT NULL
          JOIN driver_takes x ON x.driver_id = d.id JOIN orders s ON s.group_id = x.group_id AND s.state='searching' AND s.pickup_lat IS NOT NULL
          JOIN crew_groups g ON g.id = s.group_id
-         WHERE d.active AND d.online AND d.next_order_id IS NULL AND d.lat IS NOT NULL ORDER BY s.created_at`,
+         WHERE d.active AND d.online AND d.app_next AND d.next_order_id IS NULL AND d.lat IS NOT NULL ORDER BY s.created_at`,
       )
     ).rows.filter((r) => {
       const rules = { ...DISPATCH_DEFAULTS, ...(r.dispatch ?? {}) };
@@ -783,7 +790,7 @@ export class OrdersService {
   }
 
   private async reserveDriver(db: Db, driverId: number, orderId: number, groupId: number, fromAir = false) {
-    const d = (await db.query('SELECT group_id, online, on_break, busy_order_id, next_order_id, active, attributes, balance, lat, lon FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
+    const d = (await db.query('SELECT group_id, online, on_break, break_reason, busy_order_id, next_order_id, active, attributes, balance, lat, lon FROM drivers WHERE id=$1 FOR UPDATE', [driverId])).rows[0];
     if (!d || !d.active) throw new NotFoundException('водитель не найден');
     const extra = (await db.query('SELECT 1 FROM driver_takes WHERE driver_id=$1 AND group_id=$2', [driverId, groupId])).rowCount;
     if (!extra) throw new ConflictException('водитель из другой группы');
@@ -809,6 +816,7 @@ export class OrdersService {
       return;
     }
     if (fromAir && d.on_break) throw new ConflictException('у вас перерыв: вернитесь на линию');
+    if (d.on_break && d.break_reason === 'delivery') throw new ConflictException('водитель везёт заказ доставки');
     await db.query('UPDATE drivers SET busy_order_id=$2 WHERE id=$1', [driverId, orderId]);
   }
 
@@ -820,6 +828,8 @@ export class OrdersService {
        WHERE id=$1 AND (busy_order_id = $2 OR next_order_id = $2)`,
       [driverId, orderId],
     );
+    // следующий стал текущим: время на отказ от него идёт с этой минуты, а не с той, когда он был взят в поездке
+    await db.query(`UPDATE orders o SET assigned_at = now() FROM drivers d WHERE d.id=$1 AND o.id = d.busy_order_id AND o.state='assigned' AND o.id <> $2`, [driverId, orderId]);
   }
 
   /** «На месте» и «поехали» относятся к текущему заказу: следующий ждёт, пока закончится поездка. */

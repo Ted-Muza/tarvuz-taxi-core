@@ -41,7 +41,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:9px 20px;
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 .cards .box b{font-size:28px;display:block}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.gridf{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.gridf{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
 .t input,.t select{padding:6px 8px}
 .t input.n{text-align:right;font-weight:600}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;display:none;z-index:9999;max-width:80vw;font-weight:600}

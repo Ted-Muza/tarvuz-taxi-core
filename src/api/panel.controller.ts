@@ -201,8 +201,10 @@ export class PanelController {
   /** Водитель о себе: состояние, баланс, текущий заказ и свободные заказы группы (эфир). */
   @Roles('driver')
   @Get('drivers/me')
-  async me(@Who() who: Principal) {
-    const d = (await this.db.query('SELECT id, full_name, callsign, car, phone, group_id, online, on_break, break_reason, busy_order_id, next_order_id, balance, rating, courier_access, courier_on, lat, lon FROM drivers WHERE id=$1', [who.id])).rows[0];
+  async me(@Who() who: Principal, @Query('next') appNext?: string) {
+    const d = (await this.db.query('SELECT app_next, id, full_name, callsign, car, phone, group_id, online, on_break, break_reason, busy_order_id, next_order_id, balance, rating, courier_access, courier_on, lat, lon FROM drivers WHERE id=$1', [who.id])).rows[0];
+    // приложение умеет показывать следующий заказ: с этой минуты он ему предлагается
+    if (appNext === '1' && !d.app_next) await this.db.query('UPDATE drivers SET app_next=true WHERE id=$1', [who.id]);
     const order = d.busy_order_id == null ? null : await this.orders.get(Number(d.busy_order_id));
     const next = d.next_order_id == null ? null : await this.orders.get(Number(d.next_order_id));
     const groups = await this.drivers.takes(who.id);

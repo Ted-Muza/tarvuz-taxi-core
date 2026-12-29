@@ -29,3 +29,5 @@ ALTER TABLE drivers ADD COLUMN break_reason text;
 
 -- Следующий заказ: взят или предложен, пока водитель довозит текущего клиента. Становится текущим сам, когда поездка закончена.
 ALTER TABLE drivers ADD COLUMN next_order_id bigint;
+-- Приложение водителя умеет показывать следующий заказ (сообщает само). Старой сборке он не предлагается: она бы его не увидела.
+ALTER TABLE drivers ADD COLUMN app_next boolean NOT NULL DEFAULT false;

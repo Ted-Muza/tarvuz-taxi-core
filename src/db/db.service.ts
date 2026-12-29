@@ -16,8 +16,22 @@ export class DbService implements Db, OnModuleDestroy {
     return this.pool.query<R>(text, params as any[]);
   }
 
-  /** Выполняет fn в одной транзакции: либо всё, либо ничего. */
+  /**
+   * Выполняет fn в одной транзакции: либо всё, либо ничего. Если два действия ждали друг друга и база прервала это
+   * (40P01), оно начинается заново: ничего из него не записано, а второе к тому времени уже закончилось.
+   */
   async tx<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
+    for (let i = 0; ; i++) {
+      try {
+        return await this.once(fn);
+      } catch (e) {
+        if ((e as { code?: string })?.code !== '40P01' || i >= 3) throw e;
+        await new Promise((r) => setTimeout(r, 20 + Math.random() * 60 * (i + 1)));
+      }
+    }
+  }
+
+  private async once<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');

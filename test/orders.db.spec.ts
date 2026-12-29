@@ -682,6 +682,7 @@ describeDb('заказы на базе данных', () => {
 
   it('следующий заказ: предлагается у точки Б, берётся из эфира только рядом с ней и сам становится текущим', async () => {
     await drivers.setOnline(far, false);
+    await db.query('UPDATE drivers SET app_next=true');
     const o = await order();
     await orders.accept(o.id, near);
     const nearB = { text: 'У точки Б', lat: B.lat + 300 / 111195, lon: B.lon }, away = { text: 'Далеко', lat: B.lat + 2000 / 111195, lon: B.lon };
@@ -696,6 +697,9 @@ describeDb('заказы на базе данных', () => {
     expect((await orders.airNear([groupId], B)).map((a) => a.id)).toEqual([second.id]);
 
     await drivers.position(near, B.lat - 800 / 111195, B.lon);
+    await db.query('UPDATE drivers SET app_next=false');
+    expect(await orders.offerNext()).toBe(0); // старая сборка приложения следующий заказ не покажет: ей он не предлагается
+    await db.query('UPDATE drivers SET app_next=true');
     expect(await orders.offerNext()).toBe(1);
     expect((await orders.get(second.id)).state).toBe(State.OFFERED);
     // отказ не трогает поездку, и этому водителю заказ больше не предлагается
@@ -733,5 +737,42 @@ describeDb('заказы на базе данных', () => {
     await expect(orders.edit(o.id, { attributes: ['Кондиционер'] })).rejects.toThrow(/нет: Кондиционер/);
     await orders.accept(o.id, near); await orders.arrived(o.id, near);
     await expect(orders.edit(o.id, { pickup: { text: 'Другое', lat: A.lat, lon: A.lon } })).rejects.toThrow(/не меняется/);
+  });
+
+  it('клиент едет дальше, а следующий заказ уже встал текущим: поездка продолжается, следующий ждёт', async () => {
+    await drivers.setOnline(far, false);
+    const o = await order();
+    await orders.accept(o.id, near); await orders.arrived(o.id, near); await orders.start(o.id, near);
+    const second = await order({ clientPhone: '90 000 00 02', pickup: { text: 'У точки Б', lat: B.lat, lon: B.lon } });
+    await orders.accept(second.id, near);
+    await db.query(`UPDATE orders SET assigned_at = now() - interval '20 minutes' WHERE id=$1`, [second.id]);
+    await orders.finish(o.id, near, { fixes: track(2) });
+    expect(Date.now() - new Date((await orders.get(second.id)).assignedAt).getTime()).toBeLessThan(5000); // время на отказ идёт с этой минуты
+    await expect(orders.street(near, { lat: B.lat, lon: B.lon })).rejects.toThrow(/уже есть заказ/); // клиент с улицы — нет
+    const more = await orders.street(near, { lat: B.lat, lon: B.lon, continueOf: o.id });
+    const d = (await db.query('SELECT busy_order_id, next_order_id FROM drivers WHERE id=$1', [near])).rows[0];
+    expect([Number(d.busy_order_id), Number(d.next_order_id)]).toEqual([more.id, second.id]);
+    await orders.finish(more.id, near, { fixes: track(1) });
+    expect(Number((await driver(near)).busy_order_id)).toBe(second.id);
+  });
+
+  it('водителю на доставке такси не назначить и вручную; появилась точка подачи — заказ уходит водителю', async () => {
+    await drivers.setOnline(far, false);
+    await drivers.setBreak(near, true, 'delivery');
+    const o = await order({ pickup: { text: 'Без точки' } });
+    await expect(orders.assign(o.id, near, undefined)).rejects.toThrow(/доставки/);
+    await drivers.setBreak(near, false);
+    expect((await orders.edit(o.id, { pickup: A })).state).toBe(State.OFFERED);
+  });
+
+  it('два оператора крест-накрест меняют водителей двух заказов: оба действия проходят', async () => {
+    for (let i = 0; i < 4; i++) {
+      const a = await order({ clientPhone: `90 100 00 0${i}` }), b = await order({ clientPhone: `90 200 00 0${i}` });
+      await Promise.allSettled([orders.assign(a.id, near), orders.assign(b.id, far)]);
+      const r = await Promise.allSettled([orders.assign(a.id, far), orders.assign(b.id, near)]);
+      for (const x of r) if (x.status === 'rejected') expect(String(x.reason?.message)).not.toMatch(/deadlock|взаимоблок/i);
+      for (const x of [a, b]) await orders.cancel(x.id, Actor.OPERATOR, 'Тест');
+      for (const x of [near, far]) expect((await driver(x)).busy_order_id).toBeNull();
+    }
   });
 });

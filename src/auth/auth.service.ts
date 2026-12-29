@@ -103,7 +103,8 @@ export class AuthService {
       );
       throw fail;
     }
-    await this.db.query(`UPDATE ${table} SET failed_count = 0, locked_until = NULL WHERE id=$1`, [row.id]);
+    // вошли, может быть, со старой сборки приложения: что она умеет, она скажет сама (GET /drivers/me?next=1)
+    await this.db.query(`UPDATE ${table} SET failed_count = 0, locked_until = NULL${table === 'drivers' ? ', app_next = false' : ''} WHERE id=$1`, [row.id]);
     const principal: Principal = { kind: table === 'staff' ? 'staff' : 'driver', id: row.id, role: row.role, serviceId: row.service_id };
     return { token: this.sign(principal, row.token_version), role: principal.role, id: principal.id, serviceId: principal.serviceId };
   }
