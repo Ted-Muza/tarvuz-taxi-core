@@ -30,6 +30,8 @@ services:
       CALLS_KEY: ${CALLS_KEY:-}
       DELIVERY_ADMIN_URL: ${DELIVERY_ADMIN_URL:-https://admin.tarvuzgo.uz}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # ключ Firebase для push водителям (пусто: push выключены)
+      FCM_SERVICE_ACCOUNT_BASE64: ${FCM_SERVICE_ACCOUNT_BASE64:-}
       # сервер Tarvuz Go: у него проверяется сессия курьера, который просит маршрут для навигатора (off: курьерам закрыто)
       TARVUZ_GO_API: ${TARVUZ_GO_API:-https://api.tarvuzgo.uz/api/v1}
       TILES_URL: http://tiles:8080

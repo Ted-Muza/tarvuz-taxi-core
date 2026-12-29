@@ -6,6 +6,7 @@ import { AuthService, Principal } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 import { DriversService } from '../taxi/drivers.service';
 import { OrdersService, estimateTrip, normPhone } from '../taxi/orders.service';
+import { PushService } from '../taxi/push.service';
 import { RoutingService } from '../taxi/routing.service';
 
 /** Запросы для панели оператора и администратора и для окна водителя. */
@@ -18,6 +19,7 @@ export class PanelController {
     private readonly drivers: DriversService,
     private readonly audit: AuditService,
     private readonly routing: RoutingService,
+    private readonly push: PushService,
   ) {}
 
   private service(who: Principal, q?: string | number): number {
@@ -179,6 +181,27 @@ export class PanelController {
       id: Number(o.id), state: o.state, at: o.finished_at, pickup: o.pickup_text, destination: o.dest_text, groupId: o.group_id, payMethod: o.pay_method, reason: o.cancel_reason,
       total: o.total == null ? null : Number(o.total), net: o.total == null ? null : Number(o.total) + Number(o.fee), km: o.km == null ? null : Number(o.km),
     }));
+  }
+
+  /** Адрес телефона водителя для push: приложение сообщает его с выходом на линию. */
+  @Roles('driver')
+  @Post('drivers/me/device')
+  async device(@Who() who: Principal, @Body() b: { token?: string }) {
+    await this.push.addDevice(who.id, this.pushToken(b));
+    return { ok: true };
+  }
+
+  @Roles('driver')
+  @Post('drivers/me/device/forget')
+  async forgetDevice(@Who() who: Principal, @Body() b: { token?: string }) {
+    await this.push.forgetDevice(who.id, this.pushToken(b));
+    return { ok: true };
+  }
+
+  private pushToken(b: { token?: string }): string {
+    const t = typeof b?.token === 'string' ? b.token.trim() : '';
+    if (t.length < 20 || t.length > 4096 || /\s/.test(t)) throw new BadRequestException('не похоже на адрес телефона');
+    return t;
   }
 
   /** Последние семь дней водителя по времени Ташкента: сколько заказов, сколько заплатили клиенты и сколько осталось ему. */

@@ -22,12 +22,13 @@ import { ClientsService } from './taxi/clients.service';
 import { ReportsService } from './taxi/reports.service';
 import { DriversService } from './taxi/drivers.service';
 import { OrdersService } from './taxi/orders.service';
+import { PushService } from './taxi/push.service';
 import { RoutingService } from './taxi/routing.service';
 
 @Module({
   controllers: [HealthController, AuthController, EstimateController, TaxiController, PanelController, AdminController, RulesController, GoController, CallsController],
   providers: [
-    TariffRegistry, DbService, Notifier, AuthService, GoAuthService, DriversService, ClientsService, ReportsService, AuditService, RoutingService, RealtimeGateway, CallsService,
+    TariffRegistry, DbService, Notifier, AuthService, GoAuthService, DriversService, ClientsService, ReportsService, AuditService, RoutingService, RealtimeGateway, CallsService, PushService,
     { provide: OrdersService, useFactory: (db: DbService, n: Notifier) => new OrdersService(db, n), inject: [DbService, Notifier] },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
